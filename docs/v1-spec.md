@@ -23,17 +23,20 @@ shifts/
 │   ├── fetch.py                   # Core prompt composer & --emit claude renderer
 │   ├── proc.py                    # Child processes: time limits, process groups, stopping
 │   ├── nightshift_cli.py          # Flags (--tracker auto|issues|todo) and --dry-run
-│   ├── nightshift_runner.py       # One run: preflight, tracker selection, batches, cleanup, report
-│   ├── nightshift_unit.py         # One unit: classify, build, verify, PR, CI, ready
-│   ├── nightshift_model.py        # Settings, units, spec areas, batching
+│   ├── nightshift_runner.py       # One run: preflight, tracker selection, scheduling, cleanup, report
+│   ├── nightshift_unit.py         # One unit: classify, build, verify, review, PR, CI, ready
+│   ├── nightshift_review.py       # Python-owned clean-context reviewer subprocess + bounded fix pass
+│   ├── nightshift_state.py        # Per-checkout todo_state.json SHA-256 poison-retry cache
+│   ├── nightshift_model.py        # Settings, units, spec areas, disjoint selection
 │   ├── nightshift_todo.py         # Spec-area discovery, docs/todo/ queue, open-PR dedup, cleanup checks
 │   ├── nightshift_pr.py           # PR title/body rendering, publishing, finalization
-│   ├── nightshift_git.py          # Main checkout, lock, base, worktrees, push
+│   ├── nightshift_lock.py         # Atomic run.lock with local PID + hostname liveness checks
+│   ├── nightshift_git.py          # Main checkout, base, worktrees, push
 │   ├── nightshift_gh.py           # gh: queue, labels, PRs, permissions
 │   ├── nightshift_trust.py        # Who approved an issue, and edits since
 │   ├── nightshift_ci.py           # Waiting for CI on one commit
 │   ├── nightshift_verify.py       # Reads and runs the verifier
-│   ├── nightshift_agent.py        # Worker commands, prompts, result files
+│   ├── nightshift_agent.py        # Worker commands, push ban env, prompts, result files
 │   └── nightshift_report.py       # Report text and rotation
 ├── scripts/
 │   ├── check.sh                   # What install.sh --check runs
@@ -52,7 +55,7 @@ shifts/
 │   │   ├── plan.md                # /dayshift:plan (interactive design -> docs/plans/)
 │   │   ├── build.md               # /dayshift:build (default T1 with specs/plans + --fast T0 escape hatch)
 │   │   ├── review.md              # /dayshift:review (plan/spec/todo-aware fast default, --deep opt-in)
-│   │   └── nightshift.md          # /nightshift (worker jobs: classify, build + review, fix-ci)
+│   │   └── nightshift.md          # /nightshift (worker jobs: classify, build, review, fix-review, fix-ci)
 │   └── templates/
 │       ├── AGENTS.md              # Repo harness template (single ## Verifier + specs/plans/todo rules)
 │       ├── CLAUDE.md              # @AGENTS.md import
@@ -146,7 +149,7 @@ Environment:
   - **Durable contract:** the first commit ends with `Contract:` holding the plan path (`Contract: docs/plans/...`), issue number, or inline contract text; `--pr` puts it under `## Contract`.
   - Clean single-session fallback when nested subagents are unavailable (never silently self-reviews in builder context).
 - **`review.md` (`/dayshift:review`):** Clean-context review of current branch or PR against `docs/plans/`, touched `docs/specs/`, `docs/todo/`, and `REVIEW.md` (falling back to PR `## Contract` or commit `Contract:` when a repo has no `docs/plans/`). Verifies code matches specs and resolved todos were cleaned up (`--deep` optional; auto-escalates high-risk hunks).
-- **`nightshift.md` (`/nightshift`):** Unattended worker judgment for both GitHub Issues and `docs/todo/` items, across three jobs (`classify`, `build`, `fix-ci`), each writing one JSON result file.
+- **`nightshift.md` (`/nightshift`):** Unattended worker judgment for both GitHub Issues and `docs/todo/` items, across clean-context jobs (`classify`, `build`, `review`, `fix-review`, `review-fix`, `fix-ci`, `review-ci`), each writing one JSON result file.
 
 ### 5. `bin/nightshift` Runner
 
@@ -155,18 +158,22 @@ Environment:
 Python owns every step with one right answer. Workers never push, open a PR, or change a label.
 
 - **`--dry-run`** prints the checkout, state directory, base, resolved tracker description, settings, and worker commands. It creates no file or directory, takes no lock, and calls neither GitHub nor an agent. An active lock is a note on stderr.
-- **Main checkout & lock:** resolved from anywhere in it or a linked worktree. `<main-checkout>.nightshift/run.lock` is created atomically and released however the run ends (including errors, SIGINT, SIGTERM, SIGHUP). Existing lock exits 3.
+- **Main checkout & lock:** resolved from anywhere in it or a linked worktree. `<main-checkout>.nightshift/run.lock` is created atomically (JSON carrying `run`, `started`, `pid`, `hostname`) and released however the run ends (including errors, SIGINT, SIGTERM, SIGHUP). When a lock already exists with the local `hostname` and a dead `pid` (`ProcessLookupError`), Nightshift atomically reclaims the stale lock under a directory lock and notes the reclamation in `report.md`; live PIDs, `PermissionError`, foreign hostnames, or unparseable locks refuse with exit 3.
 - **Preflight:** fetch the base, then run the base's own verifier in a clean worktree. A red base, or an `AGENTS.md` without exactly one verifier command, stops the run before any worker starts.
-- **Tracker selection (`--tracker auto|issues|todo`, default `auto`):**
-  - `issues`: open GitHub issues labeled `nightshift` (oldest first, `--limit 1000`), minus any closed by an open PR, with maintainer label/edit trust checks and write-access comment filtering.
-  - `todo`: markdown files in `docs/todo/` on the base branch (`<area>-<slug>.md` bug todos and `<area>-untested.md` untested-statement todos). Never creates or edits GitHub issue labels.
+- **Tracker selection (`--tracker auto|issues|todo`, default `auto`) & poison-retry suppression:**
+  - `issues`: open GitHub issues labeled `nightshift` (oldest first, `--limit 1000`), minus any closed by an open PR, with maintainer label/edit trust checks and write-access comment filtering. When an issue ends stuck without opening a PR, Nightshift swaps `nightshift` -> `nightshift-stuck` (created with `--force` in `ensure_labels`) so future runs do not retry it automatically until a person re-adds `nightshift`.
+  - `todo`: markdown files in `docs/todo/` on the base branch (`<area>-<slug>.md` bug todos and `<area>-untested.md` untested-statement todos). Never creates or edits GitHub issue labels. Outcomes of `needs-decision` and `stuck` are cached in `<state-dir>/todo_state.json` keyed by repo-relative path + content SHA-256; subsequent runs skip unchanged files with zero LLM calls and automatically re-queue when the file is edited.
   - `auto`: uses `issues` when open `nightshift`-labeled GitHub issues exist; otherwise uses `todo` when `docs/todo/*.md` files exist; otherwise defaults to empty `issues`.
-- **Spec-area discovery & batching:** when `docs/specs/` exists, canonical area names come from `docs/specs/<area>.md` (excluding `SPEC.md`). Todo filenames match by longest canonical area prefix (fallback `no-area-spec`, serialized one at a time). Issue classifiers also receive canonical `spec areas`. At most `--limit` units build at once and `--max` in total; overlapping areas never run in the same batch.
+  - **Lightweight PR queries:** `open_prs()` omits `files` on its `--limit 1000` `gh pr list` GraphQL query. Only `--tracker todo` (when queued todo units remain) issues a separate bounded `--limit 100 --json number,files` query for deleted-file dedup.
+- **Spec-area discovery & one-unit-per-area scheduling:** when `docs/specs/` exists, canonical area names come from `docs/specs/<area>.md` (excluding `SPEC.md`). Todo filenames match by longest canonical area prefix (fallback `no-area-spec`). Issue classifiers also receive canonical `spec areas`. Because Nightshift never merges and `base_sha` never advances during a run, Nightshift schedules **at most one unit per area per run** (including at most one `no-area-spec` unit); disjoint areas run in parallel up to `--limit` (capped at `--max`), and additional same-area units are **deferred** (`Deferred (area busy)`) to the next run.
 - **`docs/todo/` unattended-fix test, cleanup & open-PR dedup:**
-  - Bug todos require a concrete `What was intended` (not `Undecided`/blank) and `Callers could depend on the current behavior: No`; otherwise Nightshift records the exact open decision in `report.md` without spawning a worker, branching, or touching the file.
+  - Bug todos require a concrete `What was intended` (not `Undecided`/blank) and `Callers could depend on the current behavior: No`; otherwise Nightshift records the exact open decision in `report.md` (and caches its SHA-256 in `todo_state.json`) without spawning a worker, branching, or touching the file.
   - `-untested.md` files run as one unit per file, skipping individual statements already listed as `- Covers: "<statement>"` in any open PR body; bug todos already deleted or explicitly resolved by an open PR are skipped.
   - Before marking a todo PR ready, Python verifies the worker deleted the bug todo (or removed covered statements from `-untested.md` and deleted it if empty). Missing cleanup leaves the PR a draft explaining why.
-- **Publishing, CI, Ready & Cleanup:** same deterministic contract for both trackers — verify commits with the base's verifier, push without force, open draft PR (`Closes #N` for issues; `Resolves`/`Updates docs/todo/...` + `- Covers:` for todos, title prefixed `Nightshift:`), poll CI up to 30 minutes on exact pushed SHA (two matching looks; no CI config/base checks skips wait), allow at most one `fix-ci` attempt, mark ready only when verifier + review + CI all pass (never merge), remove clean worktrees (keeping branches), rotate previous `report.md` under `reports/`, write and print `report.md`, release lock.
+- **Clean-context review, deterministic push ban, CI, Ready & Cleanup:**
+  - **Deterministic push ban:** every worker subprocess receives `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_*` / `GIT_CONFIG_VALUE_*` (preserving any existing `GIT_CONFIG_COUNT` entries) setting `remote.origin.pushurl = disabled://nightshift-no-push`, blocking `git push` at the `git` binary level across all runtimes while Python's own push runs cleanly without it.
+  - **Separate clean-context review:** Python ignores any builder self-reported review status. After verifying commits with the base's verifier, Python spawns a separate fresh reviewer subprocess (`reviewer`, or `reviewer-deep` when the diff touches high-risk paths/patterns) given only the contract, `base..head` diff, and verifier output (zero builder conversation/rationale). Blocking findings trigger at most one bounded `fix-review` pass, Verifier re-run, and `review-fix` re-check; unresolved findings leave the PR a draft.
+  - **Publishing & `fix-ci` review:** push without force, open draft PR (`Closes #N` for issues; `Resolves`/`Updates docs/todo/...` + `- Covers:` for todos, title prefixed `Nightshift:`), poll CI up to 30 minutes on exact pushed SHA (two matching looks; no CI config/base checks skips wait), allow at most one `fix-ci` attempt, and when `fix-ci` passes CI, run that same clean-context reviewer (`review-ci`) on `pre_fix_sha..head_sha` before `gh pr ready` (Blocking or malformed review leaves the PR a draft). Mark ready only when verifier + review + CI all pass (never merge), remove clean worktrees (keeping branches), rotate previous `report.md` under `reports/`, write and print `report.md`, release lock.
 - **Codex** is experimental. Build workers need the shared git directory to be writable, which includes its hooks and config. See the README.
 
 ### 6. Packaging & `install.sh`

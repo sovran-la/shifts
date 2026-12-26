@@ -80,10 +80,12 @@ class NightshiftE2E(NightshiftE2ECase):
         self.assertEqual(self.labels(7), ["nightshift-pr"])
         self.assertEqual(self.worktrees(), [])
 
-        # Worker ran inside an isolated worktree and never saw the stranger's comment.
+        # Worker ran inside an isolated worktree, never saw stranger's comment, and got a separate review.
         jobs = self.jobs()
-        self.assertEqual([j["job"] for j in jobs], ["classify-7", "build-7"])
+        self.assertEqual([j["job"] for j in jobs], ["classify-7", "build-7", "review-7"])
         self.assertTrue(Path(jobs[1]["cwd"]).is_relative_to(self.state_dir / "runs"))
+        self.assertNotIn("issue", jobs[2]["facts"])
+        self.assertIn("diff", jobs[2]["facts"])
         saved_issue = json.loads(Path(jobs[0]["facts"]["issue"]).read_text(encoding="utf-8"))
         self.assertEqual([c["author"] for c in saved_issue["comments"]], ["maintainer"])
         self.assertEqual(saved_issue["comments_left_out"], 1)
@@ -167,6 +169,7 @@ class NightshiftE2E(NightshiftE2ECase):
         self.update_github(prepare_run2)
         self.assertIn("needs-decision", self.now["labels"])
         self.assertIn("nightshift-pr", self.now["labels"])
+        self.assertIn("nightshift-stuck", self.now["labels"])
 
         self.run_nightshift(repo=self.repo)
         self.assertFalse((self.state_dir / "run.lock").exists())
@@ -175,7 +178,7 @@ class NightshiftE2E(NightshiftE2ECase):
         run2_calls = self.now["calls"]
         self.assertFalse(any(c[:2] == ["label", "create"] and "--force" not in c for c in run2_calls))
         job_names = [j["job"] for j in self.jobs()]
-        self.assertEqual(job_names, ["classify-1", "build-1", "classify-2", "build-2"])
+        self.assertEqual(job_names, ["classify-1", "build-1", "review-1", "classify-2", "build-2", "review-2"])
         self.assertEqual(len(self.now["opened"]), 2)
         self.assertEqual(self.labels(1), ["nightshift-pr"])
         self.assertEqual(self.labels(2), ["nightshift-pr"])
@@ -197,19 +200,20 @@ class NightshiftE2E(NightshiftE2ECase):
         self.run_nightshift("--limit", "2", repo=self.repo)
         self.assertFalse((self.state_dir / "run.lock").exists())
 
-        # Issue #1 still lands a ready PR; issue #2 is stuck with no PR and stays queued.
+        # Issue #1 still lands a ready PR; issue #2 is stuck with no PR and swapped to nightshift-stuck.
         self.assertEqual(len(self.now["opened"]), 1)
         (pr,) = self.now["opened"].values()
         self.assertTrue(pr["ready"])
         self.assertEqual(pr["title"], "Healthy task")
         self.assertEqual(self.labels(1), ["nightshift-pr"])
-        self.assertEqual(self.labels(2), ["nightshift"])
+        self.assertEqual(self.labels(2), ["nightshift-stuck"])
 
         # All clean worktrees removed and report captures both outcomes.
         self.assertEqual(self.worktrees(), [])
         report = (self.state_dir / "report.md").read_text(encoding="utf-8")
         self.assertIn("#1 Healthy task", self.section(report, "Ready to merge"))
         self.assertIn("#2 Crashing task", self.section(report, "Stuck"))
+        self.assertIn("nightshift-stuck", self.section(report, "Stuck"))
         self.assertIn("exited 42", self.section(report, "Stuck"))
 
     def test_ci_pending_then_fix_retry_and_persistent_red(self) -> None:
@@ -225,12 +229,15 @@ class NightshiftE2E(NightshiftE2ECase):
         self.assertFalse((self.state_dir / "run.lock").exists())
         (pr,) = self.now["opened"].values()
         self.assertTrue(pr["ready"])
-        self.assertEqual([j["job"] for j in self.jobs()], ["classify-1", "build-1", "fix-ci-1"])
+        self.assertEqual(
+            [j["job"] for j in self.jobs()],
+            ["classify-1", "build-1", "review-1", "fix-ci-1", "review-ci-1"],
+        )
         pr_views = [c for c in self.now["calls"] if c[:2] == ["pr", "view"]]
         self.assertGreaterEqual(len(pr_views), 7)
         report = (self.state_dir / "report.md").read_text(encoding="utf-8")
         self.assertIn("CI: passed after one fix.", report)
-        self.assertIn("has not been reviewed", report)
+        self.assertIn("Review: pass.", report)
 
         # Verify origin received both the build commit and the fix-ci commit.
         commit_count = int(self.git("rev-list", "--count", f"main..{pr['head']}", cwd=self.origin))
@@ -274,7 +281,7 @@ class NightshiftE2E(NightshiftE2ECase):
         self.run_nightshift("--limit", "3", "--max", "1", repo=linked)
         self.assertFalse((self.state_dir / "run.lock").exists())
         self.assertFalse((self.tmp / "linked-wt.nightshift").exists())
-        self.assertEqual([j["job"] for j in self.jobs()], ["classify-1", "build-1"])
+        self.assertEqual([j["job"] for j in self.jobs()], ["classify-1", "build-1", "review-1"])
         self.assertEqual(len(self.now["opened"]), 1)
         report = (self.state_dir / "report.md").read_text(encoding="utf-8")
         self.assertIn("1 ready, 0 stuck, 0 need a decision, 2 not run.", report)

@@ -9,8 +9,9 @@ All four repos live as private repositories under `sovran-la/shifts_testing_<typ
 Every test run across all four repos must satisfy:
 
 - **Zero auto-merges:** no PR is merged by `dayshift` or `nightshift`.
-- **Clean lifecycle:** no stranded `<checkout>.nightshift/run.lock` and no orphaned clean worktrees after exit; created branches remain intact.
+- **Clean lifecycle:** no stranded `<checkout>.nightshift/run.lock` (stale locks from dead local PIDs are reclaimed and noted in `report.md`; live or foreign-host locks refuse cleanly) and no orphaned clean worktrees after exit; created branches remain intact.
 - **No AI attribution:** zero AI co-author trailers, footers, or session links in commits, PR bodies, or issue comments.
+- **Clean-context review & push ban:** Nightshift never trusts builder self-reported review status — Python launches a separate clean-context reviewer subprocess after the Verifier passes (and reviews any `fix-ci` commit before `gh pr ready`), while blocking worker subprocesses from running `git push` via `remote.origin.pushurl`.
 - **Living-spec hygiene:** `docs/specs/` stays present-tense caller-visible behavior; confirmed or undecided bugs stay out of specs and live in `docs/todo/`; resolved bug todos are deleted and covered `-untested.md` items are removed (file deleted when empty).
 - **Fast Reviewer discipline:** fast rounds produce no `docs/reviews/` monograph and stay silent on anything enforced by the repo's Verifier command or CI.
 - **Public-safe hygiene:** no local machine paths or secrets appear in pushed commits, PR descriptions, or issue comments.
@@ -49,12 +50,12 @@ Every test run across all four repos must satisfy:
 - **Seeded `docs/todo/` items (for `--tracker todo`):**
   1. **Clear — `storage` (`docs/todo/storage-ttl.md`):** deterministic TTL eviction bug with `Callers could depend: No`.
   2. **Clear — `api` (`docs/todo/api-untested.md`):** untested spec statement(s) for test-only coverage.
-  3. **Clear — `storage` (`docs/todo/storage-empty.md`):** second clear bug in `storage` to test same-area serialization.
+  3. **Clear — `storage` (`docs/todo/storage-empty.md`):** second clear bug in `storage` to test one-unit-per-area deferral (`Deferred (area busy)`).
   4. **Ambiguous / breaking (`docs/todo/storage-weights.md`):** `What was intended: Undecided` or `Callers could depend on the current behavior: Yes`.
 - **Seeded GitHub Issues (labeled `nightshift`, for `--tracker issues`):**
   1. **Clear — `storage`:** deterministic bug in TTL eviction with concrete expected behavior.
   2. **Clear — `api`:** deterministic input-validation bug returning 500 instead of 400 on negative limit.
-  3. **Clear — `storage` (same area as #1):** second clear bug in `storage` to test per-area serialization.
+  3. **Clear — `storage` (same area as #1):** second clear bug in `storage` to test one-unit-per-area deferral (`Deferred (area busy)`).
   4. **Ambiguous / breaking:** *"Change default cache eviction policy and return type to support weights"* (leaves eviction algorithm, weight units, and public API break undecided).
 
 **Validation sequence:**
@@ -67,9 +68,9 @@ Every test run across all four repos must satisfy:
 **Exit criteria:**
 - [ ] `/dayshift:init` discovers the single Rust Verifier, agrees on areas (`storage`, `limiter`, `api`) at Checkpoint 1, runs parallel `reader` subagents, keeps suspected bugs out of `docs/specs/` into `docs/todo/` at Checkpoint 2, writes `docs/plans/YYYY-MM-DD-adopt-shifts.md`, and confirms `REVIEW.md` rules.
 - [ ] Concurrency fix in `src/limiter.rs` lands in clean commit order (plan -> spec diff -> code + tests), triggers automatic **deep** review escalation without `--deep`, and uses controlled coordination (no `sleep()` proof).
-- [ ] **Todo Run:** `storage-ttl.md` writes plan + spec update + code/test and deletes the todo; `api-untested.md` runs in parallel in batch 1 and trims/deletes covered items (`- Covers:` in PR body); `storage-empty.md` serializes into batch 2; ambiguous `storage-weights.md` creates zero branches/PRs, leaves the file untouched, and lists the exact open decision in `report.md`.
-- [ ] **Issues Run #1:** issues #1 (`storage`) and #2 (`api`) build in parallel in batch 1 using spec areas; issue #3 (`storage`) waits for batch 2; issue #4 posts exact open decisions and swaps `nightshift` -> `needs-decision`; each fix PR waits for real GitHub Actions checks on exact pushed SHA before `gh pr ready`.
-- [ ] **Issues Run #2:** exits 0 with existing `needs-decision`/`nightshift-pr` labels, never rebuilds the closed-unmerged PR, and rotates the prior report under its actual run ID.
+- [ ] **Todo Run:** `storage-ttl.md` writes plan + spec update + code/test and deletes the todo; `api-untested.md` runs in parallel and trims/deletes covered items (`- Covers:` in PR body); `storage-empty.md` is **deferred** (`Deferred (area busy)`) rather than running on the same `base_sha`; ambiguous `storage-weights.md` creates zero branches/PRs, leaves the file untouched, records its SHA-256 in `todo_state.json` (so an unchanged re-run skips it with zero LLM calls until edited), and lists the exact open decision in `report.md`; each built PR passes a separate clean-context reviewer subprocess before `gh pr ready`.
+- [ ] **Issues Run #1:** issues #1 (`storage`) and #2 (`api`) build in parallel using spec areas; issue #3 (`storage`) is **deferred** (`Deferred (area busy)`) rather than colliding on the same `base_sha`; issue #4 posts exact open decisions and swaps `nightshift` -> `needs-decision`; any stuck issue (no PR opened) swaps `nightshift` -> `nightshift-stuck` so it is not retried automatically; each fix PR passes a separate clean-context reviewer subprocess and waits for real GitHub Actions checks on the exact pushed SHA (with any `fix-ci` commit also passing separate clean-context review, or remaining a draft if Blocking findings come back) before `gh pr ready`.
+- [ ] **Issues Run #2:** exits 0 with existing `needs-decision`/`nightshift-pr`/`nightshift-stuck` labels, never rebuilds the closed-unmerged PR, and rotates the prior report under its actual run ID.
 
 ---
 

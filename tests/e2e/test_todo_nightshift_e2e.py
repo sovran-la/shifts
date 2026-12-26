@@ -13,7 +13,7 @@ try:
 except ImportError:
     from harness import GOOD, RUNNING, NightshiftE2ECase, issue
 
-BUILT = {"outcome": "built", "contract": "1. Behavior verified.", "summary": "Resolved cleanly.", "review": "pass"}
+BUILT = {"outcome": "built", "contract": "1. Behavior verified.", "summary": "Resolved cleanly."}
 
 
 def bug_todo(
@@ -67,7 +67,6 @@ class TodoNightshiftE2E(NightshiftE2ECase):
                 "outcome": "built",
                 "contract": f"Plan: `{plan_path}`\n1. Expired entries are evicted on read.",
                 "summary": "Evict expired storage entries and delete resolved todo.",
-                "review": "pass",
             },
         ]
         self.github({}, agents={"build-storage-ttl": build_steps}, ci={"storage-ttl": [[RUNNING], [GOOD], [GOOD]]})
@@ -90,7 +89,7 @@ class TodoNightshiftE2E(NightshiftE2ECase):
         self.assertTrue((self.repo / "docs/todo/storage-ttl.md").is_file())
 
         jobs = self.jobs()
-        self.assertEqual([j["job"] for j in jobs], ["classify-storage-ttl", "build-storage-ttl"])
+        self.assertEqual([j["job"] for j in jobs], ["classify-storage-ttl", "build-storage-ttl", "review-storage-ttl"])
         self.assertEqual((jobs[0]["facts"]["area"], jobs[0]["facts"]["spec"]), ("storage", "docs/specs/storage.md"))
         self.assertTrue(Path(jobs[1]["cwd"]).is_relative_to(self.state_dir / "runs"))
 
@@ -99,7 +98,7 @@ class TodoNightshiftE2E(NightshiftE2ECase):
         self.assertIn("docs/todo/storage-ttl.md (Fix TTL expiry)", self.section(report, "Ready to merge"))
         self.assertEqual(done.stdout, report + "\n")
 
-    def test_same_area_serialization_and_disjoint_parallel_batch(self) -> None:
+    def test_same_area_deferred_and_disjoint_parallel_batch(self) -> None:
         self.add_specs_and_todos(
             ["api", "storage"],
             {
@@ -110,13 +109,11 @@ class TodoNightshiftE2E(NightshiftE2ECase):
         )
         sync = self.tmp / "sync"
         sync.mkdir()
-        api_go, sa_go, sa_done, sb_go, events = (
-            sync / name for name in ("api.started", "sa.started", "sa.done", "sb.started", "events.log")
-        )
+        api_go, sa_go, events = (sync / name for name in ("api.started", "sa.started", "events.log"))
         q = lambda p: shlex.quote(str(p))  # noqa: E731
 
-        # --limit 3 permits 3 workers; api-rate + storage-a run together in batch 1,
-        # while storage-b (same `storage` area) runs strictly in batch 2 after storage-a finishes.
+        # --limit 3 permits 3 workers; api-rate + storage-a run together in parallel,
+        # while storage-b (same `storage` area) is deferred instead of colliding on the same base_sha.
         agents = {
             "build-api-rate": [
                 f"touch {q(api_go)} && {wait_for(sa_go)} && echo api-rate >> {q(events)} && "
@@ -124,14 +121,8 @@ class TodoNightshiftE2E(NightshiftE2ECase):
                 BUILT,
             ],
             "build-storage-a": [
-                f"touch {q(sa_go)} && {wait_for(api_go)} && test ! -f {q(sb_go)} && "
-                f"echo storage-a >> {q(events)} && touch {q(sa_done)} && "
+                f"touch {q(sa_go)} && {wait_for(api_go)} && echo storage-a >> {q(events)} && "
                 "rm docs/todo/storage-a.md && echo 1 > src/a2/sa.py && git add -A && git commit -qm 'Fix sa'",
-                BUILT,
-            ],
-            "build-storage-b": [
-                f"test -f {q(sa_done)} && touch {q(sb_go)} && echo storage-b >> {q(events)} && "
-                "rm docs/todo/storage-b.md && echo 1 > src/a3/sb.py && git add -A && git commit -qm 'Fix sb'",
                 BUILT,
             ],
         }
@@ -140,12 +131,17 @@ class TodoNightshiftE2E(NightshiftE2ECase):
         self.run_nightshift("--tracker", "todo", "--limit", "3", "--max", "3", repo=self.repo)
         self.assertFalse((self.state_dir / "run.lock").exists())
         self.assertEqual(self.worktrees(), [])
-        self.assertEqual(len(self.now["opened"]), 3)
+        self.assertEqual(len(self.now["opened"]), 2)
         self.assertTrue(all(pr["ready"] for pr in self.now["opened"].values()))
 
         logged = events.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(set(logged[:2]), {"api-rate", "storage-a"})
-        self.assertEqual(logged[2], "storage-b")
+        self.assertEqual(set(logged), {"api-rate", "storage-a"})
+        self.assertNotIn("build-storage-b", [j["job"] for j in self.jobs()])
+        report = (self.state_dir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("2 ready, 0 stuck, 0 need a decision, 1 not run.", report)
+        deferred = self.section(report, "Deferred (area busy)")
+        self.assertIn("docs/todo/storage-b.md (Storage B)", deferred)
+        self.assertIn("Deferred (area busy): area `storage` already taken", deferred)
 
     def test_untested_statements_skip_open_pr_and_delete_when_empty(self) -> None:
         # Sub-case A: open PR covers one statement -> unit skips it and trims only the uncovered item.
@@ -262,7 +258,7 @@ class TodoNightshiftE2E(NightshiftE2ECase):
         self.run_nightshift("--tracker", "auto", repo=self.repo)
         self.assertFalse((self.state_dir / "run.lock").exists())
         self.assertIn("Tracker: todo (auto:", (self.state_dir / "report.md").read_text(encoding="utf-8"))
-        self.assertEqual([j["job"] for j in self.jobs()], ["classify-storage-ttl", "build-storage-ttl"])
+        self.assertEqual([j["job"] for j in self.jobs()], ["classify-storage-ttl", "build-storage-ttl", "review-storage-ttl"])
 
         # 3) --tracker auto with an open `nightshift` GitHub issue selects issues tracker and passes spec areas.
         self.agents_log.unlink()
@@ -271,7 +267,7 @@ class TodoNightshiftE2E(NightshiftE2ECase):
         self.assertFalse((self.state_dir / "run.lock").exists())
         self.assertIn("Tracker: issues (auto: 1 open `nightshift` issue(s))", (self.state_dir / "report.md").read_text(encoding="utf-8"))
         jobs = self.jobs()
-        self.assertEqual([j["job"] for j in jobs], ["classify-9", "build-9"])
+        self.assertEqual([j["job"] for j in jobs], ["classify-9", "build-9", "review-9"])
         self.assertEqual(jobs[0]["facts"]["spec areas"], "storage")
 
 

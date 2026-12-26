@@ -83,23 +83,36 @@ the report. Agents decide whether an item is settled, build it, and review it.
   issues labeled `nightshift` when any exist, and otherwise falls back to
   `docs/todo/*.md`. Pass `--tracker issues` or `--tracker todo` to select one
   explicitly.
-- **GitHub Issues:** move from `nightshift` to `needs-decision` with a question, or
-  to `nightshift-pr` with a PR. If you close that PR without merging, the issue is
-  not built again until you add `nightshift` back.
+- **GitHub Issues:** move from `nightshift` to `needs-decision` with a question,
+  to `nightshift-pr` with a PR, or to `nightshift-stuck` if a run gets stuck without
+  opening a PR. Closed unmerged PRs and `nightshift-stuck` issues are not retried
+  automatically until you add `nightshift` back.
 - **`docs/todo/` items:** bug todos (`docs/todo/<area>-<slug>.md`) run unattended
   only when `What was intended` is concrete and `Callers could depend on the current
   behavior` is `No`; fix PRs delete the todo file (and update `docs/plans/` and
   `docs/specs/` when behavior changes). Untested-statement todos
   (`docs/todo/<area>-untested.md`) skip items already listed as `- Covers:` in open
-  PRs, remove covered items, and delete the file when empty. Ambiguous todos are left
-  untouched and listed with their exact open decision in `report.md`.
-- **Spec areas:** when `docs/specs/<area>.md` files exist, units in the same area
-  never run in the same batch while disjoint areas run in parallel.
-- **PRs** are marked ready only when the verifier, todo cleanup (if applicable), one
-  clean review, and CI all passed. Anything else stays a draft that says why.
-- **Files** live in `<your-checkout>.nightshift/`, next to your checkout: the lock,
-  `report.md`, earlier reports, and the logs of each run. If the process is killed
-  outright, delete `run.lock` once you are sure it is gone.
+  PRs, remove covered items, and delete the file when empty. Ambiguous or stuck
+  todos are left untouched, reported in `report.md`, and cached by content SHA-256
+  in `todo_state.json` so future runs skip them with zero LLM calls until the file
+  is edited.
+- **One unit per area per run:** when `docs/specs/<area>.md` files exist, disjoint
+  areas run in parallel while at most one unit per area runs in a given Nightshift
+  run (including at most one `no-area-spec` unit); additional same-area units are
+  deferred (`Deferred (area busy)`) to the next run instead of colliding on the same
+  base commit.
+- **Clean-context review & push ban:** workers are blocked from running `git push`
+  via `remote.origin.pushurl` (`GIT_CONFIG_COUNT`), so only `nightshift` pushes.
+  Python never trusts builder self-certification: after the verifier passes, Python
+  launches a separate clean-context reviewer subprocess (`reviewer` or
+  `reviewer-deep` on high-risk diffs) — and also reviews any `fix-ci` commit before
+  marking a PR ready. Anything with unresolved Blocking findings, failed checks, or
+  missing cleanup stays a draft that says why.
+- **Files & lock:** live in `<your-checkout>.nightshift/`, next to your checkout:
+  `run.lock` (JSON with `pid` and `hostname`), `todo_state.json`, `report.md`,
+  earlier reports, and run logs. Stale locks from a dead local PID are reclaimed
+  automatically and noted in `report.md`; live local PIDs and foreign-host locks are
+  refused.
 
 ### Who can start work (GitHub Issues)
 
