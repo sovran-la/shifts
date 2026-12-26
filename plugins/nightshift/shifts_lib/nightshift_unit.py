@@ -1,4 +1,4 @@
-"""One issue or todo item's way through a run: classify, build, check, and publish."""
+"""One issue or todo item's way through a run: classify, build, check, review, and publish."""
 
 from __future__ import annotations
 
@@ -12,21 +12,25 @@ from shifts_lib import (
     nightshift_ci,
     nightshift_git,
     nightshift_pr,
+    nightshift_review,
     nightshift_todo,
     nightshift_trust,
+    proc,
 )
 from shifts_lib.nightshift_agent import Job, JobError
-from shifts_lib.nightshift_gh import GitHub
+from shifts_lib.nightshift_gh import STUCK_LABEL, GitHub
 from shifts_lib.nightshift_model import (
     DECISION,
     DRAFT,
     FAILED,
     NO_AREA_SPEC,
+    READY,
     SKIPPED,
     Settings,
     Unit,
     normalize_area,
 )
+from shifts_lib.nightshift_state import TodoState
 from shifts_lib.nightshift_verify import run_verifier
 
 
@@ -46,6 +50,7 @@ class Context:
     spec_areas: tuple[str, ...] = ()
     tracker: str = "issues"
     units: list[Unit] = field(default_factory=list)
+    todo_state: TodoState | None = None
 
     def folder(self, unit: Unit) -> Path:
         if unit.is_todo:
@@ -57,9 +62,32 @@ def guarded(step, context: Context, unit: Unit) -> None:
     """Run one step. Whatever goes wrong ends this unit and no other."""
     try:
         step(context, unit)
+    except proc.Stopped as error:
+        unit.finish(DRAFT if unit.pr_url else FAILED, str(error))
     except Exception as error:  # noqa: BLE001 - the report is where it surfaces
         reason = str(error) if isinstance(error, ShiftsError) else f"internal error: {error!r}"
         unit.finish(DRAFT if unit.pr_url else FAILED, reason)
+        _record_stuck(context, unit)
+
+
+def _record_stuck(context: Context, unit: Unit) -> None:
+    if unit.is_todo:
+        if context.todo_state is not None and unit.todo_sha256:
+            context.todo_state.record(unit.todo_path, unit.todo_sha256, "stuck", unit.detail, context.run_id)
+        return
+    if unit.pr_url:
+        return
+    try:
+        context.github.swap_label(unit.number, STUCK_LABEL)
+        unit.stuck_labeled = True
+    except ShiftsError as error:
+        unit.notes.append(f"could not swap label to `{STUCK_LABEL}`: {error}")
+
+
+def _record_todo_decision(context: Context, unit: Unit, reason: str) -> None:
+    unit.finish(DECISION, reason)
+    if context.todo_state is not None and unit.todo_sha256:
+        context.todo_state.record(unit.todo_path, unit.todo_sha256, "needs-decision", reason, context.run_id)
 
 
 # --- classify -------------------------------------------------------------
@@ -93,7 +121,7 @@ def classify(context: Context, unit: Unit) -> None:
 
 def _classify_todo(context: Context, unit: Unit, folder: Path) -> None:
     if unit.decision_reason:
-        unit.finish(DECISION, unit.decision_reason)
+        _record_todo_decision(context, unit, unit.decision_reason)
         return
     payload = nightshift_todo.todo_payload(unit, context.units)
     (folder / "todo.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -110,7 +138,7 @@ def _classify_todo(context: Context, unit: Unit, folder: Path) -> None:
         facts["spec areas"] = ", ".join(context.spec_areas)
     result = nightshift_agent.run(context.settings, Job("classify", context.base_tree, folder, facts))
     if result["outcome"] == "needs-decision":
-        unit.finish(DECISION, result["reason"])
+        _record_todo_decision(context, unit, result["reason"])
         return
     reported = normalize_area(result["area"], context.base_tree, context.spec_areas)
     if unit.area != NO_AREA_SPEC and reported in (".", NO_AREA_SPEC):
@@ -147,11 +175,12 @@ def build(context: Context, unit: Unit) -> None:
         result = {"outcome": "failed", "reason": str(error)}
     if result["outcome"] == "needs-decision":
         if unit.is_todo:
-            unit.finish(DECISION, result["reason"])
+            _record_todo_decision(context, unit, result["reason"])
         else:
             _hand_back(context, unit, result["reason"])
         return
-    unit.review = result.get("review", unit.review)
+    # Never trust a builder's self-reported review status.
+    result.pop("review", None)
 
     problem = nightshift_git.tree_problem(path, unit.branch, context.base_sha)
     if problem:
@@ -160,21 +189,31 @@ def build(context: Context, unit: Unit) -> None:
         raise ShiftsError(result.get("reason") or "the worker reported success but committed nothing")
 
     blockers = [result["reason"]] if result["outcome"] == "failed" else []
-    if unit.review != "pass":
-        blockers.append(f"review: {unit.review}")
     covered: list[str] = []
     todo_deleted = False
     if unit.is_todo:
         cleanup, covered, todo_deleted = nightshift_todo.check_todo_cleanup(unit)
         blockers += cleanup
-    blockers += _check(context, unit)
+    verifier_log = folder / "verifier.log"
+    blockers += _check(context, unit, verifier_log)
+    if not blockers:
+        blockers += nightshift_review.review_and_fix(context, unit, result, facts, verifier_log)
+        if unit.is_todo and not blockers:
+            cleanup, covered, todo_deleted = nightshift_todo.check_todo_cleanup(unit)
+            blockers += cleanup
+
     nightshift_pr.publish(context, unit, result, blockers, covered, todo_deleted)
     if not blockers:
-        blockers += _wait_for_ci(context, unit, facts)
+        blockers += _wait_for_ci(context, unit, result, facts)
         if unit.is_todo:
             cleanup, covered, todo_deleted = nightshift_todo.check_todo_cleanup(unit)
             blockers += cleanup
     nightshift_pr.conclude(context, unit, result, blockers, covered, todo_deleted)
+    if unit.is_todo and context.todo_state is not None:
+        if unit.status == READY:
+            context.todo_state.clear(unit.todo_path)
+        elif unit.status in (DRAFT, FAILED) and unit.todo_sha256:
+            context.todo_state.record(unit.todo_path, unit.todo_sha256, "stuck", unit.detail, context.run_id)
 
 
 def _build_facts(context: Context, unit: Unit, folder: Path) -> dict[str, str]:
@@ -199,38 +238,42 @@ def _build_facts(context: Context, unit: Unit, folder: Path) -> dict[str, str]:
     return facts
 
 
-def _check(context: Context, unit: Unit) -> list[str]:
+def _check(context: Context, unit: Unit, log: Path) -> list[str]:
     """Verify exactly what is committed, with the command recorded on the base branch."""
     if not nightshift_git.is_clean(unit.worktree):
         return ["the worker left uncommitted changes, so the verifier could not judge the commit"]
-    problem = run_verifier(context.verifier, unit.worktree, context.folder(unit) / "verifier.log")
+    problem = run_verifier(context.verifier, unit.worktree, log)
     return [problem] if problem else []
 
 
-def _wait_for_ci(context: Context, unit: Unit, facts: dict[str, str]) -> list[str]:
-    """Wait for CI, with one attempt to fix a failure. Returns what still blocks."""
+def _wait_for_ci(context: Context, unit: Unit, result: dict, facts: dict[str, str]) -> list[str]:
+    """Wait for CI, with one attempt to fix a failure and review the fix commit."""
     ci = nightshift_ci.wait(context.github, unit.pr_url, unit.pushed, context.expect_ci)
     unit.ci = ci.state
     if ci.state == nightshift_ci.FAILED:
-        facts = {**facts, "pr": unit.pr_url, "failed checks": ci.detail}
+        pre_fix_sha = unit.pushed
+        fix_facts = {**facts, "pr": unit.pr_url, "failed checks": ci.detail}
         try:
-            job = Job("fix-ci", unit.worktree, context.folder(unit), facts)
+            job = Job("fix-ci", unit.worktree, context.folder(unit), fix_facts)
             fix = nightshift_agent.run(context.settings, job)
         except JobError as error:
             fix = {"outcome": "failed", "reason": str(error)}
         if fix["outcome"] == "failed":
             return [f"CI failed ({ci.detail}) and was not fixed: {fix['reason']}"]
-        problem = nightshift_git.tree_problem(unit.worktree, unit.branch, unit.pushed)
-        if problem or nightshift_git.head(unit.worktree) == unit.pushed:
+        problem = nightshift_git.tree_problem(unit.worktree, unit.branch, pre_fix_sha)
+        if problem or nightshift_git.head(unit.worktree) == pre_fix_sha:
             return [f"CI failed ({ci.detail}): {problem or 'the fix committed nothing'}"]
-        blockers = _check(context, unit)
+        fix_log = context.folder(unit) / "verifier-fix-ci.log"
+        blockers = _check(context, unit, fix_log)
         unit.pushed = nightshift_git.push(unit.worktree, unit.branch)
-        unit.notes.append("the CI fix was made after the review and has not been reviewed")
         if blockers:
             unit.ci = "not run on the fix"
             return blockers
         ci = nightshift_ci.wait(context.github, unit.pr_url, unit.pushed, context.expect_ci)
         unit.ci = f"{ci.state} after one fix"
+        if ci.state not in (nightshift_ci.PASSED, nightshift_ci.NONE):
+            return [f"CI {ci.state}: {ci.detail}"]
+        return nightshift_review.review_ci_fix(context, unit, result, pre_fix_sha, fix_log)
     if ci.state in (nightshift_ci.PASSED, nightshift_ci.NONE):
         return []
     return [f"CI {ci.state}: {ci.detail}"]

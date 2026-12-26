@@ -73,7 +73,11 @@ def describe(settings: Settings) -> str:
         f"tracker:   {_TRACKER_DESCRIPTIONS[settings.tracker]}",
         f"limit:     {settings.limit} at once, {settings.max} built in total",
     ]
-    for name, cwd in (("classify", run_dir / "base"), ("build", run_dir / "<n>-<slug>")):
+    for name, cwd in (
+        ("classify", run_dir / "base"),
+        ("build", run_dir / "<n>-<slug>"),
+        ("review", run_dir / "<n>-<slug>"),
+    ):
         job = nightshift_agent.Job(name, cwd, run_dir / "issue-<n>", {})
         command = nightshift_agent.command(settings, job, "<prompt>")
         lines += ["", f"{name}, once per issue:", f"  cd {shlex.quote(str(cwd))} && {shlex.join(command)}"]

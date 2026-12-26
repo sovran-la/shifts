@@ -111,8 +111,8 @@ class Trust(NightshiftCase):
 
     def test_a_run_does_not_build_what_it_cannot_check(self):
         self.github({1: issue()}, fail=["api graphql"])
-        self.assertIn("still queued. gh api graphql: HTTP 500", self.nightshift())
-        self.assertEqual((self.jobs(), self.labels(1)), ([], ["nightshift"]))
+        self.assertIn("labeled `nightshift-stuck` (re-add `nightshift` to retry). gh api graphql: HTTP 500", self.nightshift())
+        self.assertEqual((self.jobs(), self.labels(1)), ([], ["nightshift-stuck"]))
 
     def test_an_issue_github_does_not_return(self):
         with mock.patch.object(GitHub, "json", return_value={"data": {"repository": {"issue": None}}}):

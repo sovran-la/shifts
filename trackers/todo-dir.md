@@ -17,11 +17,20 @@ When `docs/specs/` exists, canonical area names come from the filenames
 - `<area>-untested.md` matches `<area>` when `docs/specs/<area>.md` exists.
 - `<area>-<slug>.md` matches the longest canonical `<area>` prefix followed by
   `-` and a non-empty slug.
-- A file that matches no spec area gets area `no-area-spec` and runs serialized
-  one at a time.
+- A file that matches no spec area gets area `no-area-spec`.
 
-Two units in the same area never build in the same batch, because they can edit
-the same code and the same `docs/specs/<area>.md`.
+Nightshift runs at most **one unit per area per run** (including at most one
+`no-area-spec` unit per run), because Nightshift never merges and `base_sha`
+does not advance during a run. Additional ready units in an area already taken
+in the current run are deferred (`Deferred (area busy)`) to the next run.
+
+## Poison-retry suppression (`todo_state.json`)
+
+When a `docs/todo/` unit ends `needs-decision` or `stuck`, Nightshift records
+its repo-relative path and content SHA-256 in `<state-dir>/todo_state.json`. On
+future runs, any todo whose SHA-256 still matches a recorded `needs-decision` or
+`stuck` entry is skipped without spawning a worker. Editing the todo file
+changes its SHA-256 and automatically re-queues it.
 
 ## Unattended-fix test
 

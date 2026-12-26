@@ -6,6 +6,26 @@ import re
 from pathlib import Path
 
 from shifts_lib.nightshift_model import NO_AREA_SPEC, SKIPPED, Unit
+from shifts_lib.nightshift_pr import apply_pr_file_dedup, extract_covered_statements, find_covering_pr
+from shifts_lib.nightshift_state import TodoState, content_sha256
+
+__all__ = [
+    "TRACKERS",
+    "UNTESTED_SUFFIX",
+    "apply_pr_file_dedup",
+    "check_bug_todo_unattended",
+    "check_todo_cleanup",
+    "discover_areas",
+    "extract_covered_statements",
+    "extract_title",
+    "find_covering_pr",
+    "list_todo_files",
+    "load_queue",
+    "match_area",
+    "parse_bug_fields",
+    "parse_untested_items",
+    "todo_payload",
+]
 
 TRACKERS = ("auto", "issues", "todo")
 UNTESTED_SUFFIX = "-untested.md"
@@ -14,7 +34,6 @@ _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _HEADING = re.compile(r"^\s*#\s+(.+?)\s*$")
 _FIELD = re.compile(r"^\s*-\s*\*\*([^*]+?)\*\*:?\s*(.*)$")
 _UNTESTED_ITEM = re.compile(r'^\s*-\s*"(.+)"\s*$')
-_COVERS_LINE = re.compile(r'^\s*-\s*Covers:\s*"(.+)"\s*$', re.MULTILINE)
 
 
 def discover_areas(root: Path) -> list[str]:
@@ -119,59 +138,18 @@ def parse_untested_items(text: str) -> list[str]:
     return items
 
 
-def extract_covered_statements(prs: list[dict]) -> dict[str, str]:
-    """Map exact statement text -> open PR URL for `- Covers: \"<statement>\"` lines."""
-    covered: dict[str, str] = {}
-    for pr in prs:
-        body = pr.get("body") or ""
-        url = pr.get("url") or ""
-        for statement in _COVERS_LINE.findall(body):
-            text = statement.strip()
-            if text and text not in covered:
-                covered[text] = url
-    return covered
+def _cached_skip_detail(cached: dict, rel_path: str) -> str:
+    reason = cached.get("reason") or cached["outcome"]
+    return f"unchanged since previous {cached['outcome']} ({reason}); edit {rel_path} to retry"
 
 
-def _pr_deletes_path(pr: dict, rel_path: str, *, allow_partial: bool = False) -> bool:
-    for entry in pr.get("files") or []:
-        if isinstance(entry, str):
-            if not allow_partial and entry == rel_path:
-                return True
-            continue
-        if not isinstance(entry, dict) or entry.get("path") != rel_path:
-            continue
-        status = str(entry.get("status") or entry.get("changeType") or "").lower()
-        if status in ("deleted", "removed"):
-            return True
-        if not status and not allow_partial:
-            adds, dels = entry.get("additions"), entry.get("deletions")
-            if (adds is None and dels is None) or (adds == 0 and (dels is None or dels > 0)):
-                return True
-    return False
-
-
-def find_covering_pr(prs: list[dict], rel_path: str, *, allow_partial: bool = False) -> dict | None:
-    """Return an open PR that already deletes or fully resolves `rel_path`, if any."""
-    escaped = re.escape(rel_path)
-    explicit = re.compile(rf"(?:\b(?:resolves|closes|fixes)\s+|todo:\s*)`?{escaped}`?(?![\w./-])", re.IGNORECASE)
-    token = re.compile(rf"(?<![\w./-]){escaped}(?![\w./-])")
-    for pr in prs:
-        if _pr_deletes_path(pr, rel_path, allow_partial=allow_partial):
-            return pr
-        body = pr.get("body") or ""
-        title = pr.get("title") or ""
-        head = pr.get("headRefName") or ""
-        if explicit.search(body):
-            return pr
-        if not allow_partial and (
-            (title.startswith("Nightshift:") or head.startswith("nightshift/")) and token.search(f"{title}\n{body}")
-        ):
-            return pr
-    return None
-
-
-def load_queue(base_tree: Path, spec_areas: list[str] | tuple[str, ...], prs: list[dict]) -> list[Unit]:
-    """Read `docs/todo/*.md` on `base_tree` into Units, skipping work covered by open PRs."""
+def load_queue(
+    base_tree: Path,
+    spec_areas: list[str] | tuple[str, ...],
+    prs: list[dict],
+    todo_state: TodoState | None = None,
+) -> list[Unit]:
+    """Read `docs/todo/*.md` on `base_tree` into Units, skipping covered or cached-unchanged work."""
     covered_map = extract_covered_statements(prs)
     units: list[Unit] = []
     for index, path in enumerate(list_todo_files(base_tree), start=1):
@@ -179,8 +157,10 @@ def load_queue(base_tree: Path, spec_areas: list[str] | tuple[str, ...], prs: li
         area = match_area(path.name, spec_areas)
         spec_path = f"docs/specs/{area}.md" if area != NO_AREA_SPEC else ""
         raw = path.read_text(encoding="utf-8")
+        sha = content_sha256(raw)
         is_untested = path.name.endswith(UNTESTED_SUFFIX)
         covering = find_covering_pr(prs, rel_path, allow_partial=is_untested)
+        cached = todo_state.lookup(rel_path, sha) if todo_state else None
 
         if is_untested:
             title = extract_title(raw) or f"Untested: {area}"
@@ -194,11 +174,14 @@ def load_queue(base_tree: Path, spec_areas: list[str] | tuple[str, ...], prs: li
                 todo_slug=path.stem,
                 spec_path=spec_path,
                 raw_body=raw,
+                todo_sha256=sha,
             )
             if covering:
                 unit.finish(SKIPPED, f"an open PR already covers it: {covering['url']}")
             elif not statements:
                 unit.finish(SKIPPED, "no untested statements found")
+            elif cached:
+                unit.finish(SKIPPED, _cached_skip_detail(cached, rel_path))
             else:
                 uncovered = [stmt for stmt in statements if stmt not in covered_map]
                 already = [(stmt, covered_map[stmt]) for stmt in statements if stmt in covered_map]
@@ -225,9 +208,12 @@ def load_queue(base_tree: Path, spec_areas: list[str] | tuple[str, ...], prs: li
             spec_path=spec_path,
             raw_body=raw,
             decision_reason=blocker or "",
+            todo_sha256=sha,
         )
         if covering:
             unit.finish(SKIPPED, f"an open PR already covers it: {covering['url']}")
+        elif cached:
+            unit.finish(SKIPPED, _cached_skip_detail(cached, rel_path))
         units.append(unit)
     return units
 

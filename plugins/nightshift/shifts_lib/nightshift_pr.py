@@ -1,12 +1,87 @@
-"""PR title, body rendering, publishing, and finalization for a Nightshift unit."""
+"""PR title, body rendering, open-PR dedup, publishing, and finalization for a Nightshift unit."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from shifts_lib import ShiftsError, nightshift_git
 from shifts_lib.nightshift_gh import PR_LABEL
-from shifts_lib.nightshift_model import DRAFT, READY, Unit
+from shifts_lib.nightshift_model import DRAFT, QUEUED, READY, SKIPPED, Unit
+
+_COVERS_LINE = re.compile(r'^\s*-\s*Covers:\s*"(.+)"\s*$', re.MULTILINE)
+
+
+def extract_covered_statements(prs: list[dict]) -> dict[str, str]:
+    """Map exact statement text -> open PR URL for `- Covers: \"<statement>\"` lines."""
+    covered: dict[str, str] = {}
+    for pr in prs:
+        body = pr.get("body") or ""
+        url = pr.get("url") or ""
+        for statement in _COVERS_LINE.findall(body):
+            text = statement.strip()
+            if text and text not in covered:
+                covered[text] = url
+    return covered
+
+
+def _pr_deletes_path(pr: dict, rel_path: str, *, allow_partial: bool = False) -> bool:
+    for entry in pr.get("files") or []:
+        if isinstance(entry, str):
+            if not allow_partial and entry == rel_path:
+                return True
+            continue
+        if not isinstance(entry, dict) or entry.get("path") != rel_path:
+            continue
+        status = str(entry.get("status") or entry.get("changeType") or "").lower()
+        if status in ("deleted", "removed"):
+            return True
+        if not status and not allow_partial:
+            adds, dels = entry.get("additions"), entry.get("deletions")
+            if (adds is None and dels is None) or (adds == 0 and (dels is None or dels > 0)):
+                return True
+    return False
+
+
+def find_covering_pr(prs: list[dict], rel_path: str, *, allow_partial: bool = False) -> dict | None:
+    """Return an open PR that already deletes or fully resolves `rel_path`, if any."""
+    escaped = re.escape(rel_path)
+    explicit = re.compile(rf"(?:\b(?:resolves|closes|fixes)\s+|todo:\s*)`?{escaped}`?(?![\w./-])", re.IGNORECASE)
+    token = re.compile(rf"(?<![\w./-]){escaped}(?![\w./-])")
+    for pr in prs:
+        if _pr_deletes_path(pr, rel_path, allow_partial=allow_partial):
+            return pr
+        body = pr.get("body") or ""
+        title = pr.get("title") or ""
+        head = pr.get("headRefName") or ""
+        if explicit.search(body):
+            return pr
+        if not allow_partial and (
+            (title.startswith("Nightshift:") or head.startswith("nightshift/")) and token.search(f"{title}\n{body}")
+        ):
+            return pr
+    return None
+
+
+def apply_pr_file_dedup(units: list[Unit], prs: list[dict], files_by_number: dict[int, list]) -> None:
+    """Skip still-queued todo units whose file is deleted by an open PR in `files_by_number`."""
+    enriched = [
+        {**pr, "files": files_by_number[pr["number"]]}
+        for pr in prs
+        if pr.get("number") in files_by_number
+    ]
+    if not enriched:
+        return
+    for unit in units:
+        if unit.status != QUEUED or not unit.is_todo:
+            continue
+        allow_partial = unit.kind == "todo-untested"
+        covering = next(
+            (pr for pr in enriched if _pr_deletes_path(pr, unit.todo_path, allow_partial=allow_partial)),
+            None,
+        )
+        if covering:
+            unit.finish(SKIPPED, f"an open PR already covers it: {covering['url']}")
 
 
 def write_body(

@@ -36,9 +36,16 @@ default = {
     "classify": [{"outcome": "fixable", "area": default_area}],
     "build": [
         default_build,
-        {"outcome": "built", "contract": f"1. Contract {key}.", "summary": f"Built {key}.", "review": "pass"},
+        {"outcome": "built", "contract": f"1. Contract {key}.", "summary": f"Built {key}."},
     ],
+    "review": [{"verdict": "pass", "blocking": [], "minors": []}],
+    "fix-review": [
+        "echo review-fix > review-fix.txt && git add -A && git commit -qm 'Fix review'",
+        {"outcome": "built", "summary": "Fixed review findings."},
+    ],
+    "review-fix": [{"verdict": "pass", "blocking": [], "minors": []}],
     "fix-ci": ["echo fix > fix.txt && git add -A && git commit -qm Fix", {"outcome": "built", "summary": "Fixed."}],
+    "review-ci": [{"verdict": "pass", "blocking": [], "minors": []}],
 }
 for step in state["agents"].get(f"{job}-{key}", default[job]):
     if isinstance(step, str):

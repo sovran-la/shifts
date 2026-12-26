@@ -16,7 +16,8 @@ from pathlib import Path
 
 from shifts_lib import ShiftsError, nightshift_ci, nightshift_git, nightshift_report, nightshift_todo, proc
 from shifts_lib.nightshift_gh import LIST_LIMIT, GitHub
-from shifts_lib.nightshift_model import QUEUED, SKIPPED, Settings, Unit, batches
+from shifts_lib.nightshift_model import DEFERRED, QUEUED, SKIPPED, Settings, Unit, batches, overlaps
+from shifts_lib.nightshift_state import TodoState
 from shifts_lib.nightshift_unit import Context, build, classify, guarded
 from shifts_lib.nightshift_verify import read_verifier, run_verifier
 
@@ -37,9 +38,11 @@ def execute(settings: Settings) -> int:
         if shutil.which(tool) is None:
             raise ShiftsError(f"{tool} is not installed or not on PATH")
     run_id = _new_run_id(settings.state_dir)
-    with _signals(), nightshift_git.RunLock(settings.state_dir, run_id):
+    with _signals(), nightshift_git.RunLock(settings.state_dir, run_id) as lock:
         print(f"nightshift: run {run_id} started in {settings.checkout}", file=sys.stderr)
         run = Run(settings, run_id)
+        if lock.reclaimed:
+            run.notes.append(lock.reclaimed)
         try:
             run.work()
         except ShiftsError as error:
@@ -139,6 +142,7 @@ class Run:
             if pr["headRefName"].startswith("nightshift/"):
                 state = "draft" if pr["isDraft"] else "ready"
                 self.notes.append(f"Still open from an earlier run ({state}): {pr['url']} {pr['title']}")
+        todo_state = TodoState.load(self.settings.state_dir) if tracker == "todo" else None
         context = Context(
             self.settings,
             github,
@@ -152,6 +156,7 @@ class Run:
             tuple(spec_areas),
             tracker,
             self.units,
+            todo_state,
         )
         return context, prs, issues
 
@@ -181,7 +186,11 @@ class Run:
 
     def _read_queue(self, context: Context, prs: list[dict], issues: list[dict]) -> None:
         if context.tracker == "todo":
-            self.units.extend(nightshift_todo.load_queue(context.base_tree, context.spec_areas, prs))
+            loaded = nightshift_todo.load_queue(context.base_tree, context.spec_areas, prs, context.todo_state)
+            if prs and any(unit.status == QUEUED for unit in loaded):
+                files_by_number = context.github.open_pr_files()
+                nightshift_todo.apply_pr_file_dedup(loaded, prs, files_by_number)
+            self.units.extend(loaded)
             return
         for issue in issues:
             unit = Unit(issue["number"], issue["title"], issue["url"])
@@ -191,15 +200,22 @@ class Run:
             self.units.append(unit)
 
     def _classify(self, context: Context) -> list[Unit]:
-        """Classify oldest first, and stop once `max` items can be built."""
+        """Classify oldest first, selecting at most one unit per area up to `max`."""
         waiting = [unit for unit in self.units if unit.status == QUEUED]
-        chosen: list[Unit] = []
-        while waiting and len(chosen) < self.settings.max:
-            size = min(self.settings.limit, self.settings.max - len(chosen))
+        selected: list[Unit] = []
+        while waiting and len(selected) < self.settings.max:
+            size = min(self.settings.limit, self.settings.max - len(selected))
             wave, waiting = waiting[:size], waiting[size:]
             self._parallel(classify, context, wave)
-            chosen += [unit for unit in wave if unit.status == QUEUED]
-        return chosen
+            for unit in wave:
+                if unit.status != QUEUED:
+                    continue
+                blocker = next((chosen for chosen in selected if overlaps(unit.area, chosen.area)), None)
+                if blocker is not None:
+                    unit.finish(DEFERRED, f"area `{unit.area}` already taken by {blocker.display_id}")
+                else:
+                    selected.append(unit)
+        return selected
 
     def _parallel(self, step, context: Context, units: list[Unit]) -> None:
         """Run `step` on every unit at once and wait for all of them."""

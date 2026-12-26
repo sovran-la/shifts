@@ -8,19 +8,37 @@ from __future__ import annotations
 import os
 import re
 import threading
-import time
 from pathlib import Path
 
 from shifts_lib import ShiftsError, proc
+from shifts_lib.nightshift_lock import LockedError, RunLock, describe_lock, format_age, parse_lock
+
+__all__ = [
+    "LockedError",
+    "RunLock",
+    "add_base_worktree",
+    "add_worktree",
+    "common_dir",
+    "describe_lock",
+    "fetch_base",
+    "format_age",
+    "git",
+    "git_ok",
+    "head",
+    "is_clean",
+    "main_checkout",
+    "parse_lock",
+    "push",
+    "remove_worktree",
+    "slugify",
+    "state_dir_for",
+    "tree_problem",
+]
 
 QUICK = 120
 NETWORK = 600  # a push runs the repo's own hooks
 
 _adding = threading.Lock()
-
-
-class LockedError(ShiftsError):
-    """Another run holds this checkout's lock."""
 
 
 def git(repo: Path, *args: str, timeout: float = QUICK) -> str:
@@ -82,80 +100,6 @@ def state_dir_for(checkout: Path) -> Path:
     if not checkout.name:
         raise ShiftsError(f"cannot place a state directory next to {checkout}")
     return checkout.with_name(f"{checkout.name}.nightshift")
-
-
-# --- the lock -------------------------------------------------------------
-
-
-class RunLock:
-    """One run per checkout. Creates the state directory; releases only its own lock."""
-
-    def __init__(self, state_dir: Path, run_id: str):
-        self.path = state_dir / "run.lock"
-        self.run_id = run_id
-
-    def __enter__(self) -> RunLock:
-        try:
-            self.path.parent.mkdir(exist_ok=True)
-            handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-        except FileExistsError as error:
-            message = describe_lock(self.path.parent)
-            if message is None:
-                raise ShiftsError(f"cannot create state directory {self.path.parent}: it is not a directory") from error
-            raise LockedError(message) from error
-        except OSError as error:
-            raise ShiftsError(f"cannot create {self.path}: {error}") from error
-        try:
-            with os.fdopen(handle, "w", encoding="utf-8") as lock:
-                handle = -1
-                lock.write(f"{self.run_id}\n")
-        except OSError as error:
-            if handle >= 0:
-                os.close(handle)
-            self.path.unlink(missing_ok=True)
-            raise ShiftsError(f"cannot write {self.path}: {error}") from error
-        except BaseException:
-            # `__exit__` does not run for a lock that was never entered.
-            if handle >= 0:
-                os.close(handle)
-            self.path.unlink(missing_ok=True)
-            raise
-        return self
-
-    def __exit__(self, *_) -> None:
-        try:
-            if self.path.read_text(encoding="utf-8").split() == [self.run_id]:
-                self.path.unlink()
-        except OSError:
-            pass
-
-
-def describe_lock(state_dir: Path) -> str | None:
-    """Who holds the lock and for how long, or None when nobody does."""
-    lock = state_dir / "run.lock"
-    try:
-        age = time.time() - lock.lstat().st_mtime
-    except (FileNotFoundError, NotADirectoryError):
-        return None
-    except OSError as error:
-        raise ShiftsError(f"cannot inspect {lock}: {error}") from error
-    try:
-        owner = " ".join(lock.read_text(encoding="utf-8", errors="replace").split())[:200]
-    except OSError:
-        owner = ""
-    return (
-        f"another run is active: {lock} is {format_age(age)} old (run: {owner or 'unknown'}). "
-        "If you are sure that run is dead, delete the lock and try again."
-    )
-
-
-def format_age(seconds: float) -> str:
-    minutes = max(0, int(seconds)) // 60
-    if minutes < 1:
-        return "less than a minute"
-    days, hours, minutes = minutes // 1440, minutes // 60 % 24, minutes % 60
-    parts = [f"{value}{unit}" for value, unit in ((days, "d"), (hours, "h"), (minutes, "m")) if value]
-    return " ".join(parts)
 
 
 # --- base, branches, and worktrees ----------------------------------------

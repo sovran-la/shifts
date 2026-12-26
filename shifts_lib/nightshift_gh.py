@@ -12,13 +12,16 @@ from pathlib import Path
 from shifts_lib import ShiftsError, proc
 
 LIST_LIMIT = 1000  # `gh` lists 30 unless told otherwise
+PR_FILES_LIMIT = 100
 TIMEOUT = 120
 QUEUE_LABEL = "nightshift"
 DECISION_LABEL = "needs-decision"
 PR_LABEL = "nightshift-pr"
+STUCK_LABEL = "nightshift-stuck"
 LABELS = {
     DECISION_LABEL: "Waiting for a decision before nightshift can run it",
     PR_LABEL: "Nightshift opened a PR for this",
+    STUCK_LABEL: "Nightshift got stuck on this; fix the blocker and re-add nightshift to retry",
 }
 REQUEUE = f"To requeue: answer here, remove `{DECISION_LABEL}`, and add `{QUEUE_LABEL}`."
 
@@ -110,8 +113,13 @@ class GitHub:
     # --- pull requests
 
     def open_prs(self) -> list[dict]:
-        fields = "number,title,url,headRefName,isDraft,body,closingIssuesReferences,files"
+        fields = "number,title,url,headRefName,isDraft,body,closingIssuesReferences"
         return self.json("pr", "list", "--state", "open", "--limit", str(LIST_LIMIT), "--json", fields)
+
+    def open_pr_files(self, limit: int = PR_FILES_LIMIT) -> dict[int, list]:
+        """Fetch changed file lists for at most `limit` newest open PRs."""
+        rows = self.json("pr", "list", "--state", "open", "--limit", str(limit), "--json", "number,files")
+        return {row["number"]: row.get("files") or [] for row in rows if isinstance(row, dict) and "number" in row}
 
     def covering(self, prs: list[dict], number: int) -> dict | None:
         """The open PR that closes issue `number`, if there is one.

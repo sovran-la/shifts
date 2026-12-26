@@ -11,10 +11,14 @@ job can rely on it.
 | `nightshift` | Approved to run unattended | A person with write access |
 | `needs-decision` | Waiting for a person to decide something | Nightshift |
 | `nightshift-pr` | Nightshift opened a PR for it | Nightshift |
+| `nightshift-stuck` | Nightshift got stuck without opening a PR | Nightshift |
 
 Opening a PR swaps `nightshift` for `nightshift-pr`. If that PR is closed without
 merging, the issue stays out of the queue until a person adds `nightshift` again.
-Nightshift never adds `nightshift` to anything.
+If an issue gets stuck without opening a PR, Nightshift swaps `nightshift` for
+`nightshift-stuck` so future runs do not retry it automatically; re-add
+`nightshift` once the blocker is fixed. Nightshift never adds `nightshift` to
+anything.
 
 ## What the label approves
 

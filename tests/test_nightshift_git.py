@@ -1,6 +1,8 @@
 """Finding the main checkout, the lock, and worktrees, against real git repos."""
 
+import json
 import os
+import socket
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -81,8 +83,13 @@ class Lock(NightshiftCase):
         lock = self.state_dir / "run.lock"
         with self.assertRaises(ZeroDivisionError):
             with ng.RunLock(self.state_dir, "one"):
-                self.assertEqual(lock.read_text(), "one\n")
-                with self.assertRaisesRegex(ng.LockedError, r"\(run: one\)"):
+                meta = json.loads(lock.read_text())
+                self.assertEqual(
+                    (meta["run"], meta["pid"], meta["hostname"]),
+                    ("one", os.getpid(), socket.gethostname()),
+                )
+                self.assertTrue(meta["started"])
+                with self.assertRaisesRegex(ng.LockedError, r"\(run: one, pid: "):
                     ng.RunLock(self.state_dir, "two").__enter__()
                 1 / 0
         self.assertFalse(lock.exists())

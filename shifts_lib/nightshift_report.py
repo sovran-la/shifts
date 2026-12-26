@@ -7,7 +7,7 @@ import re
 import time
 from pathlib import Path
 
-from shifts_lib.nightshift_model import DECISION, DRAFT, FAILED, QUEUED, READY, SKIPPED, Unit
+from shifts_lib.nightshift_model import DECISION, DEFERRED, DRAFT, FAILED, QUEUED, READY, SKIPPED, Unit
 
 HEADING = "# Nightshift "
 
@@ -17,7 +17,8 @@ def render(run_id: str, units: list[Unit], notes: list[str], problem: str | None
     by = {status: [unit for unit in units if unit.status == status] for status in _LINES}
     counts = (
         f"{len(by[READY])} ready, {len(by[DRAFT]) + len(by[FAILED])} stuck, "
-        f"{len(by[DECISION])} need a decision, {len(by[QUEUED]) + len(by[SKIPPED])} not run."
+        f"{len(by[DECISION])} need a decision, "
+        f"{len(by[DEFERRED]) + len(by[QUEUED]) + len(by[SKIPPED])} not run."
     )
     if not units and not problem:
         counts = "Nothing was queued."
@@ -26,6 +27,7 @@ def render(run_id: str, units: list[Unit], notes: list[str], problem: str | None
         ("Ready to merge", (READY,)),
         ("Stuck", (DRAFT, FAILED)),
         ("Needs your decision", (DECISION,)),
+        ("Deferred (area busy)", (DEFERRED,)),
         ("Not run", (SKIPPED, QUEUED)),
     ):
         lines = [_entry(unit) for status in statuses for unit in by[status]]
@@ -41,6 +43,7 @@ _LINES = {
     DRAFT: "{unit.pr_url}. {detail}",
     FAILED: "no PR, still queued. {detail}",
     DECISION: "{detail}",
+    DEFERRED: "Deferred (area busy): {detail}",
     SKIPPED: "skipped: {detail}",
     QUEUED: "still queued: {detail}",
 }
@@ -50,7 +53,13 @@ def _entry(unit: Unit) -> str:
     # An indented continuation keeps a long question inside its list item.
     detail = unit.detail.strip().replace("\n", "\n  ")
     label = f"{unit.todo_path} ({unit.title})" if unit.is_todo else f"#{unit.number} {unit.title}"
-    line = f"- {label} - " + _LINES[unit.status].format(unit=unit, detail=detail)
+    if unit.status == FAILED and unit.stuck_labeled:
+        body = f"no PR, labeled `nightshift-stuck` (re-add `nightshift` to retry). {detail}"
+    elif unit.status == FAILED and unit.is_todo:
+        body = f"no PR, cached as stuck (edit {unit.todo_path} to retry). {detail}"
+    else:
+        body = _LINES[unit.status].format(unit=unit, detail=detail)
+    line = f"- {label} - {body}"
     return "\n".join([line, *(f"  - {note}" for note in unit.notes)])
 
 

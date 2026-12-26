@@ -67,72 +67,91 @@ For `area`:
 - Otherwise, give the repo path of the smallest directory or file that holds the
   source you expect to change, leaving out tests and docs, or `.` when spread out.
 
-Issues or todos whose areas overlap are never built at the same time.
+Issues or todos whose areas overlap never run in the same Nightshift run: at
+most one unit per area is built per run, and additional same-area units are
+deferred to the next run.
 
 For GitHub issues, `reason` is posted as a comment (see the GitHub Issues
-tracker rules). For `docs/todo/`, `reason` is recorded in `report.md` and the
-todo file is left untouched.
+tracker rules). For `docs/todo/`, `reason` is recorded in `report.md` and
+cached in `todo_state.json` by content SHA-256 until the file is edited.
 
 ## Job: build
 
-Get each seat's instructions from `shifts-fetch agent <seat>`, or use the
-registered subagent with that name. Follow the `builder` seat yourself, with the
-item (and its area spec, if any) as the contract. These steps replace its review
-loop:
+Get the `builder` seat instructions from `shifts-fetch agent builder`, or use
+the registered subagent with that name. Follow the `builder` seat yourself, with
+the item (and its area spec, if any) as the contract.
 
-1. **Build.** Implement the change with tests on the branch you were given:
-   - For a `docs/todo/` bug todo, delete `docs/todo/<area>-<slug>.md` in the same
-     change; if caller-visible behavior changes, add a short settled plan at
-     `docs/plans/YYYY-MM-DD-<slug>.md` (`shifts-fetch template plan.md`) and update
-     `docs/specs/<area>.md`.
-   - For a `docs/todo/<area>-untested.md` unit, cover only the uncovered
-     statements listed in `todo.json`. Test-only items need no plan; unbuilt
-     spec-first items get a short settled plan first. Remove each covered
-     `- "<statement>"` line from `docs/todo/<area>-untested.md` and delete the
-     file when no items remain.
-   - Run the verifier from your brief exactly as written, get it to exit 0, and
-     commit. Leave nothing uncommitted: the command runs the same verifier on
-     your commit.
-2. **Review once.** Send a clean `reviewer` agent the contract, the commit SHA,
-   the base, and the verifier output, and nothing about your reasoning. Use
-   `reviewer-deep` if the diff touches concurrency, persistence, auth, or
-   security.
-3. **Re-check blockers.** Send the Blocking findings, and nothing else about the
-   review, to a second fresh `reviewer`. Its job is to refute each one against
-   the code. A finding it cannot confirm becomes a Minor.
-4. **Resolve once.** Fix each confirmed blocker with a test, or reject it with
-   evidence. Run the verifier again and commit. There is no second round.
+Implement the change with tests on the branch you were given:
 
-If you cannot start agents, skip steps 2 to 4 and report the review as `not run`.
-Never review your own work and call it a review.
+- For a `docs/todo/` bug todo, delete `docs/todo/<area>-<slug>.md` in the same
+  change; if caller-visible behavior changes, add a short settled plan at
+  `docs/plans/YYYY-MM-DD-<slug>.md` (`shifts-fetch template plan.md`) and update
+  `docs/specs/<area>.md`.
+- For a `docs/todo/<area>-untested.md` unit, cover only the uncovered statements
+  listed in `todo.json`. Test-only items need no plan; unbuilt spec-first items
+  get a short settled plan first. Remove each covered `- "<statement>"` line
+  from `docs/todo/<area>-untested.md` and delete the file when no items remain.
+- Run the verifier from your brief exactly as written, get it to exit 0, and
+  commit. Leave nothing uncommitted: the command runs the same verifier on your
+  commit and then launches a separate clean-context reviewer subprocess.
+
+Do not review your own work. The command ignores any self-reported review field
+and runs an independent reviewer subprocess on your committed diff.
 
 If the item leaves a question open after all, stop and report `needs-decision`.
 For a `docs/todo/` item, do not modify the todo file; commit only work worth
 keeping (or nothing).
 
 ```json
-{"outcome": "built", "contract": "...", "summary": "...", "review": "pass", "review_notes": "..."}
+{"outcome": "built", "contract": "...", "summary": "..."}
 {"outcome": "needs-decision", "reason": "<the question or open decision>"}
 {"outcome": "failed", "reason": "<what stopped you, and what would unblock it>"}
 ```
 
 - `contract`: the behavior you built to, as short numbered statements that can be
-  tested. It goes in the PR, and later reviews check against it.
+  tested. It goes in the PR and is passed to the independent reviewer.
 - `summary`: what changed and why, in a few sentences. It goes in the PR and in
   the morning report.
-- `review`: `pass` when no confirmed blocker is left, `blocked` when one is, or
-  `not run`. Anything but `pass` leaves the PR a draft.
-- `review_notes`: what was fixed, and what was rejected and why. Leave it out if
-  there is nothing to say.
 
 `failed` still publishes your commits as a draft, so commit work worth reading.
+
+## Job: review (also `review-fix` and `review-ci`)
+
+You are a clean-context reviewer subprocess launched by Nightshift with only the
+`contract`, `diff` (`base..head`), and `verifier output` files in your brief
+(plus `previous findings` on `review-fix`). Follow the reviewer seat instructions
+above. Never modify the worktree, commit, or push.
+
+Write one JSON object to `result`:
+
+```json
+{"verdict": "pass", "blocking": [], "minors": []}
+{"verdict": "needs-fixes", "blocking": ["path:line - concrete issue, trigger, and fix"], "minors": []}
+```
+
+- `verdict` is `"pass"` only when `blocking` is empty.
+- `verdict` is `"needs-fixes"` when `blocking` has at least one concrete item.
+
+## Job: fix-review
+
+The independent reviewer reported Blocking findings in the `findings` file in
+your brief. Fix each real blocker with a test (never weaken tests or skip the
+verifier), run the verifier, and commit on the same branch. Leave nothing
+uncommitted. This is the single bounded fix pass.
+
+```json
+{"outcome": "built", "summary": "..."}
+{"outcome": "failed", "reason": "..."}
+```
 
 ## Job: fix-ci
 
 CI failed on the PR in your brief. Read the logs of the failed checks with `gh`,
 find the cause, and fix it. Run the verifier, and commit on the same branch. This
-is the only attempt. Do not weaken a test or skip a check to get to green. If the
-failure has nothing to do with the change, say so and report `failed`.
+is the only attempt. Do not weaken a test or skip a check to get to green. After
+CI passes, Nightshift runs an independent reviewer on your fix commit before
+marking the PR ready. If the failure has nothing to do with the change, say so
+and report `failed`.
 
 ```json
 {"outcome": "built", "summary": "..."}

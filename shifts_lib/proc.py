@@ -43,9 +43,17 @@ class Done:
     timed_out: bool = False
 
 
-def run(command: list[str], cwd: Path, timeout: float, log: Path | None = None) -> Done:
+def run(
+    command: list[str],
+    cwd: Path,
+    timeout: float,
+    log: Path | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> Done:
     """Run `command` to its end. With `log`, all output goes to that file instead."""
     env = {**{key: value for key, value in os.environ.items() if key not in DROPPED}, **QUIET}
+    if extra_env:
+        env.update(extra_env)
     if log:
         with open(log, "ab") as sink:
             process = _start(command, cwd, env, sink, subprocess.STDOUT)

@@ -10,6 +10,7 @@ from pathlib import Path
 # Where a unit ended up. The report has one section for each.
 QUEUED = "queued"
 SKIPPED = "skipped"
+DEFERRED = "deferred"
 DECISION = "needs-decision"
 FAILED = "failed"
 DRAFT = "draft"
@@ -55,6 +56,8 @@ class Unit:
     statements: list[str] = field(default_factory=list)
     raw_body: str = ""
     decision_reason: str = ""
+    todo_sha256: str = ""
+    stuck_labeled: bool = False
 
     @property
     def is_todo(self) -> bool:
@@ -97,9 +100,27 @@ def normalize_area(area: str, root: Path, spec_areas: Iterable[str] = ()) -> str
 
 
 def overlaps(one: str, other: str) -> bool:
-    if one in (".", NO_AREA_SPEC) or other in (".", NO_AREA_SPEC):
+    if one == "." or other == ".":
         return True
+    if one == NO_AREA_SPEC or other == NO_AREA_SPEC:
+        return one == other
     return f"{one}/".startswith(f"{other}/") or f"{other}/".startswith(f"{one}/")
+
+
+def select_disjoint(units: list[Unit]) -> tuple[list[Unit], list[tuple[Unit, Unit]]]:
+    """Select at most one unit per area for a single run.
+
+    Returns `(selected, deferred)` where each deferred item is `(unit, blocker)`.
+    """
+    selected: list[Unit] = []
+    deferred: list[tuple[Unit, Unit]] = []
+    for unit in units:
+        blocker = next((chosen for chosen in selected if overlaps(unit.area, chosen.area)), None)
+        if blocker is not None:
+            deferred.append((unit, blocker))
+        else:
+            selected.append(unit)
+    return selected, deferred
 
 
 def batches(units: list[Unit], limit: int) -> list[list[Unit]]:

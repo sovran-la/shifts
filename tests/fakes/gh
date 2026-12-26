@@ -74,11 +74,17 @@ elif what == "issue comment":
     out = None
 elif what == "issue edit":
     labels = state["issues"][args[2]]["labels"]
-    labels.remove(flag("--remove-label"))
-    labels.append(flag("--add-label"))
+    rem = flag("--remove-label")
+    add = flag("--add-label")
+    if rem in labels:
+        labels.remove(rem)
+    if add and add not in labels:
+        labels.append(add)
     out = None
 elif what == "pr list":
-    out = state["prs"][: int(flag("--limit") or 30)]
+    fields = set((flag("--json") or "").split(",")) - {""}
+    rows = state["prs"][: int(flag("--limit") or 30)]
+    out = [{k: v for k, v in row.items() if k in fields} for row in rows] if fields else rows
 elif what in ("pr create", "pr edit"):
     with open(flag("--body-file"), encoding="utf-8") as file:
         body = file.read()

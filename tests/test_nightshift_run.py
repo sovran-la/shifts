@@ -26,12 +26,13 @@ class Runs(NightshiftCase):
         self.assertEqual((self.state_dir / "report.md").read_text() + "\n", report)
         self.assertEqual(self.git("rev-parse", pr["head"]), self.git("rev-parse", pr["head"], cwd=self.origin))
         self.assertEqual(self.worktrees(), [])
-        self.assertEqual({"needs-decision", "nightshift-pr"} - set(self.now["labels"]), set())
+        self.assertEqual({"needs-decision", "nightshift-pr", "nightshift-stuck"} - set(self.now["labels"]), set())
         self.assertFalse(any(call[:2] == ["pr", "merge"] for call in self.now["calls"]))
 
-        classify, build = self.jobs()
+        classify, build, review = self.jobs()
         self.assertEqual(classify["cwd"], str(self.only_run() / "base"))
         self.assertEqual(build["cwd"], str(self.only_run() / "7-fix-the-thing"))
+        self.assertEqual(review["cwd"], str(self.only_run() / "7-fix-the-thing"))
         flags = ["--permission-mode", "auto", "--add-dir", str(self.only_run() / "issue-7"), "--model", "m", "-p"]
         self.assertEqual(build["argv"][1:-1], flags)
         self.assertIn("# Nightshift", build["argv"][-1])
@@ -41,7 +42,7 @@ class Runs(NightshiftCase):
         self.github({})
         self.nightshift()
         created = [call for call in self.now["calls"] if call[:2] == ["label", "create"]]
-        self.assertEqual(len(created), 2)
+        self.assertEqual(len(created), 3)
         self.assertTrue(all("--force" in call for call in created))
 
         # Run #2: labels already exist, so nothing is re-created and preflight passes.
@@ -94,7 +95,7 @@ class Runs(NightshiftCase):
                                                {"url": "https://github.com/else/where/issues/3"}]}
         self.github({1: issue(), 2: issue(), 3: issue()}, prs=[*other, by_body, by_link])
         report = self.nightshift()
-        self.assertEqual(self.job_names(), ["build-3", "classify-3"])
+        self.assertEqual(self.job_names(), ["build-3", "classify-3", "review-3"])
         self.assertIn("#1 Fix it - skipped: an open PR already covers it: by-body", report)
         self.assertIn("#2 Fix it - skipped: an open PR already covers it: by-link", report)
         self.assertIn("Still open from an earlier run (ready): by-body", report)
@@ -105,14 +106,17 @@ class Runs(NightshiftCase):
         self.github({n: issue() for n in numbers}, agents={"classify-2": question})
         report = self.nightshift("--limit", "2", "--max", "3")
         classified = [f"classify-{n}" for n in (1, 2, 3, 4)]
-        self.assertEqual(self.job_names(), ["build-1", "build-3", "build-4", *classified])
+        self.assertEqual(
+            self.job_names(),
+            ["build-1", "build-3", "build-4", *classified, "review-1", "review-3", "review-4"],
+        )
         self.assertIn("3 ready, 0 stuck, 1 need a decision, 36 not run.", report)
         self.assertIn("#40 Fix it - still queued: not reached", report)
 
     def test_max_below_limit(self):
         self.github({n: issue() for n in (1, 2, 3)})
         self.assertIn("1 ready, 0 stuck, 0 need a decision, 2 not run.", self.nightshift("--max", "1"))
-        self.assertEqual(self.job_names(), ["build-1", "classify-1"])
+        self.assertEqual(self.job_names(), ["build-1", "classify-1", "review-1"])
 
     def test_one_failure_does_not_stop_the_others(self):
         bad_json = [{"outcome": "fixable"}]
@@ -120,13 +124,16 @@ class Runs(NightshiftCase):
             "classify-1": ["exit 3"], "classify-2": [], "classify-3": bad_json, "build-4": ["exit 9"]})
         report = self.nightshift()
         stuck = self.section(report, "Stuck")
-        for line in ("#1 Fix it - no PR, still queued. the classify worker exited 3",
-                     "#2 Fix it - no PR, still queued. the classify worker left no readable result",
-                     "#3 Fix it - no PR, still queued. the classify worker reported `fixable` without `area`",
-                     "#4 Fix it - no PR, still queued. the build worker exited 9"):
+        prefix = "no PR, labeled `nightshift-stuck` (re-add `nightshift` to retry)."
+        for line in (
+            f"#1 Fix it - {prefix} the classify worker exited 3",
+            f"#2 Fix it - {prefix} the classify worker left no readable result",
+            f"#3 Fix it - {prefix} the classify worker reported `fixable` without `area`",
+            f"#4 Fix it - {prefix} the build worker exited 9",
+        ):
             self.assertIn(line, stuck)
         self.assertIn("#5", self.section(report, "Ready to merge"))
-        self.assertEqual(self.labels(4), ["nightshift"])
+        self.assertEqual(self.labels(4), ["nightshift-stuck"])
 
     def test_an_issue_that_left_the_queue_after_it_was_read(self):
         self.github({1: issue(labels=["nightshift", "needs-decision"])})
@@ -149,7 +156,7 @@ class Runs(NightshiftCase):
         self.github({1: issue(), 2: issue(), 3: issue()})
         with mock.patch.object(nightshift_runner, "build", build):
             report = self.nightshift()
-        self.assertIn("#3 Fix it - no PR, still queued. internal error: ZeroDivisionError", report)
+        self.assertIn("labeled `nightshift-stuck` (re-add `nightshift` to retry). internal error: ZeroDivisionError", report)
         self.assertIn("2 ready", report)
         self.assertEqual(self.worktrees(), [])
 
@@ -181,8 +188,6 @@ class Drafts(NightshiftCase):
     def test_reasons(self):
         commit = "echo x > {0} && git add -A && git commit -qm x"
         cases = {
-            "review: blocked": [commit.format("x"), {**BUILT, "review": "blocked"}],
-            "review: not run": [commit.format("x"), {**BUILT, "review": "not run"}],
             # The worker says it passed. The verifier decides.
             "the verifier exited 1": [commit.format("broken"), BUILT],
             "left uncommitted changes": [commit.format("x"), "echo y > y", BUILT],
@@ -211,7 +216,7 @@ class Drafts(NightshiftCase):
             with self.subTest(reason):
                 self.github({1: issue()}, agents={"build-1": steps})
                 self.assertIn(reason, self.section(self.nightshift(), "Stuck"))
-                self.assertEqual((self.now["opened"], self.labels(1)), ({}, ["nightshift"]))
+                self.assertEqual((self.now["opened"], self.labels(1)), ({}, ["nightshift-stuck"]))
                 self.assertEqual(self.git("branch", "--list", "nightshift/*", cwd=self.origin), "")
                 self.forget()
                 self.git("worktree", "prune")
@@ -220,11 +225,12 @@ class Drafts(NightshiftCase):
         self.github({1: issue()}, ci={"1": [[BAD], [BAD], [GOOD]]})
         report = self.nightshift()
         self.assertIn("CI: passed after one fix.", report)
-        self.assertIn("has not been reviewed", report)
+        self.assertNotIn("has not been reviewed", report)
         (pr,) = self.now["opened"].values()
         self.assertTrue(pr["ready"])
-        self.assertEqual(self.job_names(), ["build-1", "classify-1", "fix-ci-1"])
-        self.assertEqual(self.jobs()[-1]["facts"]["failed checks"], "test")
+        self.assertEqual(self.job_names(), ["build-1", "classify-1", "fix-ci-1", "review-1", "review-ci-1"])
+        fix_ci_job = next(job for job in self.jobs() if job["job"] == "fix-ci-1")
+        self.assertEqual(fix_ci_job["facts"]["failed checks"], "test")
 
     def test_ci_failures_that_stay_drafts(self):
         always = {"1": [[BAD]]}
@@ -243,7 +249,7 @@ class Drafts(NightshiftCase):
 
     def test_github_failures_around_the_pr(self):
         for call, status, message in (
-            ("pr create", "no PR, still queued", "was pushed, but its PR could not be opened"),
+            ("pr create", "labeled `nightshift-stuck`", "was pushed, but its PR could not be opened"),
             ("issue edit", "Review: pass", "could not swap the label"),
             ("pr edit", "Review: pass", "the PR body is out of date"),
             ("pr ready", "pull/100. gh pr ready", "HTTP 500"),

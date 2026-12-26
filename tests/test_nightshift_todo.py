@@ -72,7 +72,10 @@ class SpecAreasAndMatching(TempCase):
             model.Unit(6, "u2", area=model.NO_AREA_SPEC),
         ]
         grouped = [[u.number for u in batch] for batch in model.batches(units, 3)]
-        self.assertEqual(grouped, [[1, 3, 4], [2], [5], [6]])
+        self.assertEqual(grouped, [[1, 3, 4], [2, 5], [6]])
+        selected, deferred = model.select_disjoint(units)
+        self.assertEqual([u.number for u in selected], [1, 3, 4, 5])
+        self.assertEqual([(u.number, b.number) for u, b in deferred], [(2, 1), (6, 5)])
 
 
 class ParsingAndUnattendedTest(TempCase):

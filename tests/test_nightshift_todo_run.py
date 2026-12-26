@@ -46,10 +46,11 @@ class TodoRuns(NightshiftCase):
         self.assertIn("D\tdocs/todo/storage-ttl.md", diff)
         self.assertIn("A\tdocs/plans/2026-12-26-storage-ttl.md", diff)
 
-        classify, build = self.jobs()
+        classify, build, review = self.jobs()
         self.assertEqual(classify["facts"]["area"], "storage")
         self.assertEqual(classify["facts"]["spec"], "docs/specs/storage.md")
         self.assertEqual(build["facts"]["todo path"], "docs/todo/storage-ttl.md")
+        self.assertEqual(review["facts"]["seat"], "reviewer-deep")
 
     def test_ambiguous_bug_todos_need_decision_and_stay_untouched(self):
         self.add_specs_and_todos(
@@ -152,7 +153,7 @@ class TodoRuns(NightshiftCase):
         self.assertIn("did not delete docs/todo/storage-ttl.md", storage_pr["body"])
         self.assertIn("did not delete docs/todo/storage-ttl.md", self.section(report, "Stuck"))
 
-    def test_same_area_todos_serialize_across_batches(self):
+    def test_same_area_todos_defer_additional_same_area_unit(self):
         self.add_specs_and_todos(
             ["api", "storage"],
             {
@@ -173,13 +174,17 @@ class TodoRuns(NightshiftCase):
 
         with mock.patch.object(nightshift_runner, "batches", side_effect=record):
             report = self.nightshift("--tracker", "todo", "--limit", "3")
-        self.assertEqual(seen_batches, [["api-rate", "storage-a"], ["misc-x"], ["storage-b"]])
-        self.assertIn("4 ready, 0 stuck", report)
+        self.assertEqual(seen_batches, [["api-rate", "misc-x", "storage-a"]])
+        self.assertIn("3 ready, 0 stuck, 0 need a decision, 1 not run.", report)
+        self.assertIn("docs/todo/storage-b.md", self.section(report, "Deferred (area busy)"))
 
     def test_colliding_todo_slugs_get_distinct_worktrees_and_branches(self):
-        first = "storage-expired-entries-not-evicted-when-reading.md"
-        second = "storage-expired-entries-not-evicted-when-writing.md"
-        self.add_specs_and_todos(["storage"], {first: bug_md("Expired read"), second: bug_md("Expired write")})
+        area_a = "very-long-component-name-for-worktree-collision-a"
+        area_b = "very-long-component-name-for-worktree-collision-b"
+        self.add_specs_and_todos(
+            [area_a, area_b],
+            {f"{area_a}-read.md": bug_md("Expired read"), f"{area_b}-write.md": bug_md("Expired write")},
+        )
         self.github({})
         report = self.nightshift("--tracker", "todo", "--limit", "2")
         self.assertIn("2 ready, 0 stuck", report)
@@ -194,7 +199,7 @@ class TodoRuns(NightshiftCase):
         self.github({})
         report = self.nightshift()
         self.assertIn("Tracker: todo (auto:", report)
-        self.assertEqual(self.job_names(), ["build-storage-ttl", "classify-storage-ttl"])
+        self.assertEqual(self.job_names(), ["build-storage-ttl", "classify-storage-ttl", "review-storage-ttl"])
 
         # auto with an open nightshift issue + docs/todo/*.md -> issues tracker.
         self.forget()
@@ -202,7 +207,7 @@ class TodoRuns(NightshiftCase):
         self.github({5: issue("Issue wins in auto")})
         report = self.nightshift()
         self.assertIn("Tracker: issues (auto: 1 open `nightshift` issue(s))", report)
-        self.assertEqual(self.job_names(), ["build-5", "classify-5"])
+        self.assertEqual(self.job_names(), ["build-5", "classify-5", "review-5"])
         # Issues classifier also receives canonical spec areas!
         classify_job = self.jobs()[0]
         self.assertEqual(classify_job["facts"]["spec areas"], "storage")
@@ -213,7 +218,7 @@ class TodoRuns(NightshiftCase):
         self.github({5: issue("Ignored by --tracker todo")})
         report = self.nightshift("--tracker", "todo")
         self.assertIn("Tracker: todo (docs/todo/)", report)
-        self.assertEqual(self.job_names(), ["build-storage-ttl", "classify-storage-ttl"])
+        self.assertEqual(self.job_names(), ["build-storage-ttl", "classify-storage-ttl", "review-storage-ttl"])
 
         # --tracker issues ignores docs/todo/.
         self.forget()
@@ -224,7 +229,7 @@ class TodoRuns(NightshiftCase):
         self.assertIn("Nothing was queued.", report)
         self.assertEqual(self.jobs(), [])
 
-    def test_issues_batch_by_spec_areas_from_docs_specs(self):
+    def test_issues_defer_same_spec_area_from_docs_specs(self):
         self.add_specs_and_todos(["api", "storage"], {})
         self.github(
             {1: issue("S1"), 2: issue("S2"), 3: issue("A1")},
@@ -244,8 +249,9 @@ class TodoRuns(NightshiftCase):
 
         with mock.patch.object(nightshift_runner, "batches", side_effect=record):
             report = self.nightshift("--tracker", "issues", "--limit", "3")
-        self.assertEqual(seen_batches, [[(1, "storage"), (3, "api")], [(2, "storage")]])
-        self.assertIn("3 ready, 0 stuck", report)
+        self.assertEqual(seen_batches, [[(1, "storage"), (3, "api")]])
+        self.assertIn("2 ready, 0 stuck, 0 need a decision, 1 not run.", report)
+        self.assertIn("#2 S2", self.section(report, "Deferred (area busy)"))
 
 
 if __name__ == "__main__":

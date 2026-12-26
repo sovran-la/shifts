@@ -163,7 +163,7 @@ class Areas(TempCase):
 class AgentResults(TempCase):
     def test_a_result_has_to_be_complete(self):
         job = nightshift_agent.Job("build", self.tmp, self.tmp, {})
-        good = {"outcome": "built", "contract": "c", "summary": "s", "review": "pass"}
+        good = {"outcome": "built", "contract": "c", "summary": "s"}
         for text, message in (
             ("{", "no readable result"),
             ("[]", "unknown outcome: None"),
@@ -171,13 +171,23 @@ class AgentResults(TempCase):
             ('{"outcome": "fixable"}', "unknown outcome: 'fixable'"),
             (json.dumps({**good, "summary": " "}), "without `summary`"),
             (json.dumps({**good, "contract": 3}), "without `contract`"),
-            (json.dumps({**good, "review": "fine"}), "unknown review: 'fine'"),
         ):
             self.write("build.json", text)
             with self.subTest(text), self.assertRaisesRegex(nightshift_agent.JobError, message):
                 nightshift_agent.read_result(job)
         self.write("build.json", json.dumps(good))
         self.assertEqual(nightshift_agent.read_result(job), good)
+
+        rev = nightshift_agent.Job("review", self.tmp, self.tmp, {})
+        for text, message in (
+            ('{"verdict": "ok", "blocking": [], "minors": []}', "unknown verdict"),
+            ('{"verdict": "pass", "blocking": ["x"], "minors": []}', "with blocking"),
+            ('{"verdict": "needs-fixes", "blocking": [], "minors": []}', "without blocking"),
+            ('{"verdict": "pass", "blocking": "no", "minors": []}', "invalid `blocking`"),
+        ):
+            self.write("review.json", text)
+            with self.subTest(text), self.assertRaisesRegex(nightshift_agent.JobError, message):
+                nightshift_agent.read_result(rev)
 
     def test_a_worker_that_hangs(self):
         job = nightshift_agent.Job("build", self.tmp, self.tmp, {})
