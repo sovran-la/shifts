@@ -130,8 +130,17 @@ To register the seats as Claude Code subagents, run
 
 ```sh
 python3 -m unittest discover -s tests
+./scripts/run_e2e.sh
+./scripts/run_e2e.sh --live
 ./install.sh --check
 ```
+
+`./scripts/run_e2e.sh` runs the offline end-to-end suite (`tests/e2e/`) covering
+standalone plugin copies, `install.sh` workflows and drift checks, overlay chains
+and `--emit claude`, and full `nightshift` runs against a real bare `origin.git`
+remote with stand-in `gh` and worker CLIs. Add `--live` to also run
+`./install.sh --check`, `claude plugin validate --strict`, and a standalone
+plugin load smoke check when `claude` is on `PATH`.
 
 Set `SHIFTS_REPO` to a checkout to try uncommitted prompt edits. The installed
 plugins honour it too.
