@@ -43,6 +43,10 @@ done
 for name in default coding builder reviewer reviewer-deep reader; do
     "$root/bin/shifts-fetch" agent "core-$name" >/dev/null || problem "agent core-$name does not resolve"
 done
+emit_dir=$(mktemp -d)
+trap 'rm -rf "$emit_dir"' EXIT HUP INT TERM
+"$root/bin/shifts-fetch" --emit claude --out "$emit_dir" >/dev/null ||
+    problem "claude subagents do not emit"
 for name in AGENTS.md CLAUDE.md REVIEW.md; do
     "$root/bin/shifts-fetch" template "$name" >/dev/null || problem "template $name does not fetch"
 done

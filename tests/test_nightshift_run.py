@@ -37,6 +37,26 @@ class Runs(NightshiftCase):
         self.assertIn("# Nightshift", build["argv"][-1])
         self.assertEqual(build["facts"]["verifier"], f"`{self.VERIFIER}`")
 
+    def test_label_creation_is_idempotent(self):
+        self.github({})
+        self.nightshift()
+        created = [call for call in self.now["calls"] if call[:2] == ["label", "create"]]
+        self.assertEqual(len(created), 2)
+        self.assertTrue(all("--force" in call for call in created))
+
+        # Run #2: labels already exist, so nothing is re-created and preflight passes.
+        before = len(self.now["calls"])
+        self.nightshift()
+        after = self.now["calls"][before:]
+        self.assertFalse(any(call[:2] == ["label", "create"] for call in after))
+
+        # Even if `label list` missed an existing label, `--force` keeps creation idempotent.
+        from shifts_lib.nightshift_gh import GitHub
+
+        github = GitHub(self.repo)
+        with mock.patch.object(github, "json", return_value=[]):
+            github.ensure_labels()
+
     def test_a_question_goes_back_and_nothing_is_built(self):
         self.github({3: issue()}, agents={"classify-3": [{"outcome": "needs-decision", "reason": "**Which?**"}]})
         report = self.nightshift()

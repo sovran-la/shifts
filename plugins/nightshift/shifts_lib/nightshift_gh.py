@@ -68,7 +68,7 @@ class GitHub:
         existing = {label["name"].lower() for label in listed}
         for name, description in LABELS.items():
             if name not in existing:
-                self.gh("label", "create", name, "--description", description)
+                self.gh("label", "create", name, "--force", "--description", description)
 
     def can_write(self, login: str) -> bool:
         """Whether `login` may push here. The API reports maintain as write, triage as read."""

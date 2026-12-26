@@ -1,6 +1,8 @@
 """Finding the main checkout, the lock, and worktrees, against real git repos."""
 
+import os
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from helpers import run
@@ -69,6 +71,10 @@ class MainCheckout(NightshiftCase):
             with self.subTest(str(place)), self.assertRaisesRegex(ShiftsError, message):
                 ng.main_checkout(place)
 
+    def test_root_checkout_cannot_have_a_sibling_state_dir(self):
+        with self.assertRaisesRegex(ShiftsError, "cannot place a state directory next to /"):
+            ng.state_dir_for(Path("/"))
+
 
 class Lock(NightshiftCase):
     def test_exclusive_and_released_after_a_crash(self):
@@ -92,9 +98,16 @@ class Lock(NightshiftCase):
             lock.unlink()
 
     def test_a_failure_while_taking_it_leaves_none(self):
-        with mock.patch.object(ng.os, "fdopen", side_effect=OSError("disk full")), self.assertRaises(OSError):
+        with mock.patch.object(ng.os, "fdopen", side_effect=OSError("disk full")), self.assertRaises(ShiftsError):
             ng.RunLock(self.state_dir, "one").__enter__()
         self.assertFalse((self.state_dir / "run.lock").exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "root can inspect unreadable directories")
+    def test_unreadable_state_dir_raises_shifts_error(self):
+        self.state_dir.mkdir(mode=0o000)
+        self.addCleanup(self.state_dir.chmod, 0o755)
+        with self.assertRaisesRegex(ShiftsError, "cannot inspect"):
+            ng.describe_lock(self.state_dir)
 
     def test_format_age(self):
         cases = {-5: "less than a minute", 59: "less than a minute", 60: "1m", 3600: "1h", 90061: "1d 1h 1m"}

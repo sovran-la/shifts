@@ -53,7 +53,11 @@ class Preflight(NightshiftCase):
         self.github({1: issue()})
         self.nightshift("--runtime", "codex")
         classify, build = (job["argv"][1:-1] for job in self.jobs())
-        self.assertIn("workspace-write", build)
+        for argv in (classify, build):
+            self.assertIn("workspace-write", argv)
+            self.assertIn('approval_policy="never"', argv)
+            self.assertNotIn("--model", argv)
+            self.assertEqual(argv[-1], "--")
         # Only a job that commits gets the shared git directory.
         self.assertIn(str(self.repo / ".git"), build)
         self.assertNotIn(str(self.repo / ".git"), classify)

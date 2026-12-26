@@ -49,6 +49,9 @@ class ParseSeat(unittest.TestCase):
             "hook as a list": ("hooks:\n  pre_work: [a]", 3, "`pre_work` expects a single value"),
             "unknown runtime": ("model: m\nruntime: abacus", 3, "unknown runtime `abacus`"),
             "bad timeout": ("hooks:\n  timeout_secs: -1", 3, "`timeout_secs` expects a whole number"),
+            "unknown builtin tool": ("tools:\n  builtin: [read, reed]", 3, "unknown builtin tool `reed`"),
+            "malformed mcp tool": ("tools:\n  mcp: [memory]", 3, "malformed mcp tool `memory`"),
+            "unknown disallowed builtin": ("disallowed:\n  builtin: nope", 3, "unknown builtin tool `nope`"),
         }
         for name, (block, line, message) in cases.items():
             with self.subTest(name):

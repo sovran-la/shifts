@@ -41,6 +41,15 @@ class Seats(unittest.TestCase):
         for needed in ("Verdict: pass | needs-fixes", "**Trigger:**", "**Path:**", "**Consequence:**"):
             self.assertIn(needed, text)
 
+    def test_deep_reviewer_does_not_contradict_parent(self):
+        fast = (AGENTS / "core-reviewer.md").read_text(encoding="utf-8")
+        self.assertNotIn("You never edit files,", fast)
+        self.assertNotIn("Do not write a report file.", fast)
+        deep = self.store.resolve("core-reviewer-deep").body
+        self.assertIn("Never edit the reviewed tree", deep)
+        self.assertIn("Where this pass extends the fast pass", deep)
+        self.assertIn("`$probe` worktree", deep)
+
 
 if __name__ == "__main__":
     unittest.main()

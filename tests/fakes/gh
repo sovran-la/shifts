@@ -54,7 +54,11 @@ if what == "repo view":
 elif what == "label list":
     out = [{"name": name} for name in state["labels"]]
 elif what == "label create":
-    state["labels"].append(args[2])
+    existing = {label.lower() for label in state["labels"]}
+    if args[2].lower() in existing and "--force" not in args:
+        die("HTTP 422: Validation Failed (already_exists)")
+    if args[2].lower() not in existing:
+        state["labels"].append(args[2])
     out = None
 elif what == "issue list":
     # Newest first, and 30 at most unless asked, like the real one.

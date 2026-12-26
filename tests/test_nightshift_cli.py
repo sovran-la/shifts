@@ -48,8 +48,24 @@ class DryRun(NightshiftCase):
 
     def test_flags_show(self):
         out = self.dry("--limit", "2", "--max", "9", "--base", "release/1.x", "--model", "sonnet", "--runtime", "codex")
-        for text in ("2 at once, 9 built", "release/1.x", "codex exec --sandbox workspace-write", "--model sonnet"):
+        for text in (
+            "2 at once, 9 built",
+            "release/1.x",
+            "codex exec --sandbox workspace-write",
+            'approval_policy="never"',
+            "--model sonnet -- '<prompt>'",
+        ):
             self.assertIn(text, out)
+
+    def test_codex_default_command_without_model(self):
+        out = self.dry("--runtime", "codex")
+        self.assertNotIn("--model", out)
+        classify, build = out.split("build, once per issue:")
+        self.assertIn('approval_policy="never"', classify)
+        self.assertIn("-- '<prompt>'", classify)
+        self.assertNotIn(str(self.repo / ".git"), classify)
+        self.assertIn(str(self.repo / ".git"), build)
+        self.assertIn("-- '<prompt>'", build)
 
     def test_the_command_runs_from_anywhere_through_a_symlink(self):
         link = self.tmp / "nightshift"

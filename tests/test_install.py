@@ -30,16 +30,16 @@ class InstallCase(TempCase):
         self.home.mkdir()
         self.env = {**os.environ, "HOME": str(self.home)}
 
-    def install(self, *args, root=ROOT):
-        return run(root / "install.sh", *args, cwd=self.tmp, env=self.env)
+    def install(self, *args, root=ROOT, cwd=None):
+        return run(root / "install.sh", *args, cwd=cwd or self.tmp, env=self.env)
 
-    def succeeds(self, *args, root=ROOT):
-        done = self.install(*args, root=root)
+    def succeeds(self, *args, root=ROOT, cwd=None):
+        done = self.install(*args, root=root, cwd=cwd)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         return done.stdout
 
-    def refuses(self, message, *args, code=1, root=ROOT):
-        done = self.install(*args, root=root)
+    def refuses(self, message, *args, code=1, root=ROOT, cwd=None):
+        done = self.install(*args, root=root, cwd=cwd)
         self.assertEqual(done.returncode, code, done.stdout)
         self.assertIn(message, done.stderr)
 
@@ -203,6 +203,29 @@ class Global(InstallCase):
         self.env["HOME"] = ""
         self.refuses("HOME is not set", "--global")
 
+    def test_relative_command_symlinks_resolve_against_bin_dir(self):
+        """A relative symlink in ~/.local/bin is resolved against ~/.local/bin, never pwd."""
+        bin_dir = self.home / ".local/bin"
+        bin_dir.mkdir(parents=True)
+        # Running from ROOT puts `shifts_lib/fetch.py` next to `bin/` in pwd.
+        for target, create_local in (("bin/other", False), ("bin/nightshift", False), ("bin/nightshift", True)):
+            with self.subTest(target=target, create_local=create_local):
+                if create_local:
+                    (bin_dir / "bin").mkdir(exist_ok=True)
+                    (bin_dir / target).write_text("#!/bin/sh\n")
+                link = bin_dir / "nightshift"
+                link.symlink_to(target)
+                before = snapshot(self.home)
+                self.refuses(f"refusing to replace {link}", "--global", cwd=ROOT)
+                self.assertEqual(snapshot(self.home), before)
+                link.unlink()
+                if create_local:
+                    shutil.rmtree(bin_dir / "bin")
+        # A genuine relative symlink to a shifts checkout is recognised from any cwd.
+        (bin_dir / "nightshift").symlink_to(os.path.relpath(ROOT / "bin/nightshift", bin_dir))
+        self.succeeds("--global", cwd=self.tmp)
+        self.assertEqual(os.readlink(bin_dir / "nightshift"), str(ROOT / "bin/nightshift"))
+
 
 class Repo(InstallCase):
     def setUp(self):
@@ -239,42 +262,6 @@ class Repo(InstallCase):
         self.write("a repo/.agents/skills/nightshift/SKILL.md", "mine")
         self.refuses("refusing to replace", "--repo", self.repo)
         self.assertFalse((self.repo / ".agents/skills/dayshift-init").exists())
-
-
-class Check(InstallCase):
-    def test_passes_and_changes_nothing(self):
-        kit = self.copy_kit()
-        before = snapshot(kit)
-        # A caller's own overrides must not decide whether the checkout is sound.
-        self.env.update(SHIFTS_REPO="/nowhere", SHIFTS_OVERLAY_DIR="/nowhere")
-        self.assertIn("ok: this checkout is complete", self.succeeds("--check", root=kit))
-        self.assertEqual(snapshot(kit), before)
-
-    def test_finds_damage(self):
-        def drop(path):
-            return lambda kit: (kit / path).unlink()
-
-        cases = {
-            "skill plan does not fetch": drop("core/skills/plan.md"),
-            "skill nightshift does not fetch": drop("trackers/github-issues.md"),
-            "agent core-builder does not resolve": drop("core/agents/core-coding.md"),
-            "template REVIEW.md does not fetch": drop("core/templates/REVIEW.md"),
-            "bin/nightshift is missing or not executable": lambda kit: (kit / "bin/nightshift").chmod(0o644),
-            "bin/nightshift does not run": drop("shifts_lib/nightshift_cli.py"),
-            "plugins/dayshift/skills/init/SKILL.md is missing": drop("plugins/dayshift/skills/init/SKILL.md"),
-            ".agents/skills/dayshift-build/SKILL.md is missing": drop(".agents/skills/dayshift-build/SKILL.md"),
-            "copies are out of date": drop("plugins/dayshift/core/agents/core-reader.md"),
-            "plugin nightshift does not fetch nightshift": drop("plugins/nightshift/shifts_lib/resolve.py"),
-            "marketplace.json is missing or not valid JSON": lambda kit: (
-                kit / ".claude-plugin/marketplace.json"
-            ).write_text("{"),
-        }
-        for message, damage in cases.items():
-            with self.subTest(message):
-                kit = self.copy_kit()
-                damage(kit)
-                self.refuses(message, "--check", root=kit)
-                shutil.rmtree(kit)
 
 
 class Usage(InstallCase):

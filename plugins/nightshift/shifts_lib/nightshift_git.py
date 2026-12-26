@@ -79,6 +79,8 @@ def _is_main_checkout(path: Path, shared: Path) -> bool:
 
 def state_dir_for(checkout: Path) -> Path:
     """Where a run keeps its lock, worktrees, and reports. Computed, not created."""
+    if not checkout.name:
+        raise ShiftsError(f"cannot place a state directory next to {checkout}")
     return checkout.with_name(f"{checkout.name}.nightshift")
 
 
@@ -105,9 +107,17 @@ class RunLock:
             raise ShiftsError(f"cannot create {self.path}: {error}") from error
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as lock:
+                handle = -1
                 lock.write(f"{self.run_id}\n")
+        except OSError as error:
+            if handle >= 0:
+                os.close(handle)
+            self.path.unlink(missing_ok=True)
+            raise ShiftsError(f"cannot write {self.path}: {error}") from error
         except BaseException:
             # `__exit__` does not run for a lock that was never entered.
+            if handle >= 0:
+                os.close(handle)
             self.path.unlink(missing_ok=True)
             raise
         return self
@@ -125,8 +135,10 @@ def describe_lock(state_dir: Path) -> str | None:
     lock = state_dir / "run.lock"
     try:
         age = time.time() - lock.lstat().st_mtime
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
+    except OSError as error:
+        raise ShiftsError(f"cannot inspect {lock}: {error}") from error
     try:
         owner = " ".join(lock.read_text(encoding="utf-8", errors="replace").split())[:200]
     except OSError:

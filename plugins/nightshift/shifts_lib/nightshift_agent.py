@@ -54,9 +54,16 @@ def command(settings: Settings, job: Job, prompt: str) -> list[str]:
         return ["claude", "--permission-mode", "auto", "--add-dir", str(job.folder), *model, "-p", prompt]
     # Codex's sandbox has no network by default, and a commit in a worktree writes
     # to the main checkout's git directory. Classifying commits nothing.
-    sandbox = ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
+    sandbox = [
+        "--sandbox",
+        "workspace-write",
+        "-c",
+        "sandbox_workspace_write.network_access=true",
+        "-c",
+        'approval_policy="never"',
+    ]
     git_dir = [] if job.name == "classify" else ["--add-dir", str(common_dir(settings.checkout))]
-    return ["codex", "exec", *sandbox, "--add-dir", str(job.folder), *git_dir, *model, prompt]
+    return ["codex", "exec", *sandbox, "--add-dir", str(job.folder), *git_dir, *model, "--", prompt]
 
 
 def prompt_for(job: Job) -> str:

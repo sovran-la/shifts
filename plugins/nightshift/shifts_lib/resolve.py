@@ -121,9 +121,19 @@ def _tool_spec(source: str, key: str, node: Node) -> dict[str, list[str]]:
     spec: dict[str, list[str]] = {category: [] for category in TOOL_CATEGORIES}
     for category, child in _map(source, key, node, TOOL_CATEGORIES).items():
         # A bare scalar reads as a list of one.
-        spec[category] = child.value if isinstance(child.value, list) else [
+        items = child.value if isinstance(child.value, list) else [
             item for item in [_scalar(source, category, child)] if item
         ]
+        for entry in items:
+            if category == "builtin" and entry not in CLAUDE_BUILTINS:
+                raise FrontmatterError(
+                    source, child.line, f"unknown builtin tool `{entry}` - expected {', '.join(CLAUDE_BUILTINS)}"
+                )
+            if category == "mcp" and not _MCP.fullmatch(entry):
+                raise FrontmatterError(
+                    source, child.line, f"malformed mcp tool `{entry}` - expected `server.tool` or `server.*`"
+                )
+        spec[category] = items
     return spec
 
 

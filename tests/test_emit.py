@@ -148,7 +148,7 @@ class Emit(TempCase):
             "declares no `description`": "---\ntools:\n  builtin: [read]\n---\n",
             "declares no `tools`": "---\ndescription: d\n---\n",
             "agent `docs` declares no `tools`": "---\ndescription: d\ntools:\n---\n",
-            "agent `docs`: unknown builtin tool `reed`": seat(tools="[reed]"),
+            "docs.md: line 4: unknown builtin tool `reed`": seat(tools="[reed]"),
             "needs a lowercase-hyphen name": seat("name: Ada L\n"),
             "both declare the name `builder`": seat("name: builder\n"),
             "unknown key `modle`": seat("modle: x\n"),

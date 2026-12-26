@@ -7,6 +7,10 @@ description: Deep reviewer for concurrency, persistence, auth, and security chan
 This change is high risk, so go further than the fast pass. The bar for Blocking
 and the output format stay the same. Depth buys certainty, not more findings.
 
+Where this pass extends the fast pass: you may mutate files inside an isolated
+`$probe` worktree (never in the reviewed tree), and you may write the review to
+a file when your brief names a path for it.
+
 ## Widen the trace
 
 Follow the changed state to every reader and writer, not only the nearest

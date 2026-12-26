@@ -73,6 +73,16 @@ class Fetch(TempCase):
         os.environ["SHIFTS_OVERLAY_DIR"] = str(self.tmp / "gone")
         self.assertIn("agent directory not found", self.fails("agent", "core-a"))
 
+    def test_agent_rejects_bad_tool_names_with_line_numbers(self):
+        self.make_repo(
+            {
+                "core-a": "---\ndescription: d\ntools:\n  builtin: [read, reed]\n---\nA\n",
+                "core-b": "---\ndescription: d\ntools:\n  mcp: [bad]\n---\nB\n",
+            }
+        )
+        self.assertIn("core-a.md: line 4: unknown builtin tool `reed`", self.fails("agent", "core-a"))
+        self.assertIn("core-b.md: line 4: malformed mcp tool `bad`", self.fails("agent", "core-b"))
+
     def test_empty_environment_means_unset(self):
         os.environ["SHIFTS_REPO"] = os.environ["SHIFTS_OVERLAY_DIR"] = ""
         self.assertEqual(call(main, "agent", "core-default")[0], 0)
