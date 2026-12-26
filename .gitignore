@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.cover
+.coverage
+.pytest_cache/
+dist/
+.DS_Store
+*.swp
+*.swo
+.nightshift/
