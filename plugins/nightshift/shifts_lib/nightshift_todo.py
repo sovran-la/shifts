@@ -132,10 +132,10 @@ def extract_covered_statements(prs: list[dict]) -> dict[str, str]:
     return covered
 
 
-def _pr_deletes_path(pr: dict, rel_path: str) -> bool:
+def _pr_deletes_path(pr: dict, rel_path: str, *, allow_partial: bool = False) -> bool:
     for entry in pr.get("files") or []:
         if isinstance(entry, str):
-            if entry == rel_path:
+            if not allow_partial and entry == rel_path:
                 return True
             continue
         if not isinstance(entry, dict) or entry.get("path") != rel_path:
@@ -143,7 +143,7 @@ def _pr_deletes_path(pr: dict, rel_path: str) -> bool:
         status = str(entry.get("status") or entry.get("changeType") or "").lower()
         if status in ("deleted", "removed"):
             return True
-        if not status:
+        if not status and not allow_partial:
             adds, dels = entry.get("additions"), entry.get("deletions")
             if (adds is None and dels is None) or (adds == 0 and (dels is None or dels > 0)):
                 return True
@@ -156,7 +156,7 @@ def find_covering_pr(prs: list[dict], rel_path: str, *, allow_partial: bool = Fa
     explicit = re.compile(rf"(?:\b(?:resolves|closes|fixes)\s+|todo:\s*)`?{escaped}`?(?![\w./-])", re.IGNORECASE)
     token = re.compile(rf"(?<![\w./-]){escaped}(?![\w./-])")
     for pr in prs:
-        if _pr_deletes_path(pr, rel_path):
+        if _pr_deletes_path(pr, rel_path, allow_partial=allow_partial):
             return pr
         body = pr.get("body") or ""
         title = pr.get("title") or ""

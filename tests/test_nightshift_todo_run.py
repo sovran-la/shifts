@@ -176,6 +176,17 @@ class TodoRuns(NightshiftCase):
         self.assertEqual(seen_batches, [["api-rate", "storage-a"], ["misc-x"], ["storage-b"]])
         self.assertIn("4 ready, 0 stuck", report)
 
+    def test_colliding_todo_slugs_get_distinct_worktrees_and_branches(self):
+        first = "storage-expired-entries-not-evicted-when-reading.md"
+        second = "storage-expired-entries-not-evicted-when-writing.md"
+        self.add_specs_and_todos(["storage"], {first: bug_md("Expired read"), second: bug_md("Expired write")})
+        self.github({})
+        report = self.nightshift("--tracker", "todo", "--limit", "2")
+        self.assertIn("2 ready, 0 stuck", report)
+        heads = sorted(pr["head"] for pr in self.now["opened"].values())
+        self.assertEqual(len(set(heads)), 2)
+        self.assertEqual(self.worktrees(), [])
+
     def test_tracker_auto_issues_and_todo_selection(self):
         self.add_specs_and_todos(["storage"], {"storage-ttl.md": bug_md()})
 

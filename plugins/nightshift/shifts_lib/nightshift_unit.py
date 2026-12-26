@@ -132,7 +132,7 @@ def build(context: Context, unit: Unit) -> None:
     folder = context.folder(unit)
     if unit.is_todo:
         slug = nightshift_git.slugify(unit.todo_slug)
-        path = context.run_dir / f"work-{slug}"
+        path = context.run_dir / f"work-{unit.number}-{slug}"
     else:
         slug = f"{unit.number}-{nightshift_git.slugify(unit.title)}"
         path = context.run_dir / slug

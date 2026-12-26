@@ -171,6 +171,29 @@ class OpenPRDedup(TempCase):
         self.assertIn("pull/11", api_unit2.detail)
         self.assertIn("pull/12", api_unit2.detail)
 
+    def test_partial_untested_pr_file_edits_do_not_skip_whole_file(self):
+        self.write("docs/specs/api.md", "# API\n")
+        self.write("docs/todo/api-untested.md", '# Untested: API\n\n- "Stmt A."\n- "Stmt B."\n')
+        for label, files in (
+            ("gh deletions-only without changeType", [{"path": "docs/todo/api-untested.md", "additions": 0, "deletions": 1}]),
+            ("explicit MODIFIED changeType", [{"path": "docs/todo/api-untested.md", "additions": 0, "deletions": 1, "changeType": "MODIFIED"}]),
+            ("bare path string", ["docs/todo/api-untested.md"]),
+        ):
+            with self.subTest(label):
+                prs = [{"url": "https://github.com/octo/repo/pull/20", "title": "Nightshift: API",
+                        "headRefName": "nightshift/api", "body": 'Updates docs/todo/api-untested.md\n\n- Covers: "Stmt A."\n',
+                        "files": files}]
+                (unit,) = todo.load_queue(self.tmp, ["api"], prs)
+                self.assertEqual(unit.status, model.QUEUED)
+                self.assertEqual(unit.statements, ["Stmt B."])
+
+        # Explicit DELETED changeType DOES skip the whole -untested.md unit.
+        deleted_pr = [{"url": "https://github.com/octo/repo/pull/21", "title": "Done", "headRefName": "done",
+                       "body": "", "files": [{"path": "docs/todo/api-untested.md", "changeType": "DELETED"}]}]
+        (unit,) = todo.load_queue(self.tmp, ["api"], deleted_pr)
+        self.assertEqual(unit.status, model.SKIPPED)
+        self.assertIn("pull/21", unit.detail)
+
 
 class TrackerCLI(NightshiftCase):
     def test_dry_run_shows_tracker_and_writes_nothing(self):
