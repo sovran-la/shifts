@@ -6,6 +6,8 @@ import argparse
 import json
 import os
 import re
+import shlex
+import shutil
 import sys
 from pathlib import Path
 
@@ -23,6 +25,7 @@ from shifts_lib.resolve import (
 # Extra files a skill's prompt is not complete without.
 SKILL_APPENDICES = {"nightshift": ["trackers/github-issues.md"]}
 EMIT_MARKER = "<!-- shifts "
+FETCH = Path(__file__).resolve().parent.parent / "bin" / "shifts-fetch"
 
 
 def repo_root() -> Path:
@@ -43,6 +46,19 @@ def provenance(what: str) -> str:
     return f"{EMIT_MARKER}{__version__} {what} -->"
 
 
+def localize(text: str) -> str:
+    """Make the `shifts-fetch` commands in a prompt run this copy of it.
+
+    A plugin carries its own copy, which may not be on PATH or may come after
+    another version. Whoever follows the prompt needs the one that wrote it.
+    """
+    on_path = shutil.which("shifts-fetch")
+    if on_path and Path(on_path).resolve() == FETCH:
+        return text
+    command = shlex.quote(str(FETCH))
+    return re.sub(r"\bshifts-fetch (?=(?:skill|agent|template) )", lambda _: f"{command} ", text)
+
+
 def _read_named(kind: str, name: str, suffix: str = "") -> str:
     """Read `core/<kind>s/<name><suffix>`, listing what exists on a miss."""
     directory = repo_root() / "core" / f"{kind}s"
@@ -57,11 +73,11 @@ def fetch_skill(name: str) -> str:
     parts = [_read_named("skill", name, ".md")]
     parts += [read_text(repo_root() / extra) for extra in SKILL_APPENDICES.get(name, [])]
     body = "\n\n".join(part.strip() for part in parts)
-    return f"{provenance(f'core/skills/{name}.md')}\n{body}\n"
+    return f"{provenance(f'core/skills/{name}.md')}\n{localize(body)}\n"
 
 
 def fetch_agent(name: str) -> str:
-    return seat_store().resolve(name).body + "\n"
+    return localize(seat_store().resolve(name).body) + "\n"
 
 
 def fetch_template(name: str) -> str:

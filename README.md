@@ -17,7 +17,18 @@
 
 You need `git`, Python 3.9 or newer, and an authenticated `gh` for PRs and issues.
 
-Every skill runs `shifts-fetch` to load its prompt, so start here on any runtime:
+### Claude Code
+
+```sh
+claude plugin marketplace add sovran-la/shifts
+claude plugin install dayshift@shifts
+claude plugin install nightshift@shifts
+```
+
+That is the whole install. Each plugin carries its own copy of the prompts and the
+commands it needs, and works without the other.
+
+### Portable (Antigravity, Codex, Cursor, raw CLI)
 
 ```sh
 git clone https://github.com/sovran-la/shifts
@@ -30,18 +41,6 @@ This installs the portable skills into `~/.agents/skills/` and links
 `PATH`. Keep the clone: the links point into it, and `git pull` updates the prompts.
 Run it again after an update. It refuses to replace a skill you edited or a link it
 does not recognise unless you add `--force`, and it finishes or changes nothing.
-
-### Claude Code
-
-Add the plugins as well, for the `/dayshift:*` and `/nightshift:nightshift` commands:
-
-```sh
-claude plugin marketplace add sovran-la/shifts
-claude plugin install dayshift@shifts
-claude plugin install nightshift@shifts
-```
-
-### Portable (Antigravity, Codex, Cursor, raw CLI)
 
 The global install covers any agent that reads `~/.agents/skills/`. To commit the
 skills to one repo instead, run `./install.sh --repo /path/to/repo`. Whoever uses
@@ -88,7 +87,12 @@ python3 -m unittest discover -s tests
 ./install.sh --check
 ```
 
-Set `SHIFTS_REPO` to a checkout to try uncommitted prompt edits.
+Set `SHIFTS_REPO` to a checkout to try uncommitted prompt edits. The installed
+plugins honour it too.
+
+The files under `plugins/*/{bin,core,shifts_lib,trackers}` are copies. Edit the
+originals at the repo root, then run `scripts/sync_plugins.py`. `./install.sh
+--check` fails while a copy is out of date.
 
 See [docs/v1-spec.md](docs/v1-spec.md) for the v1 architecture and CLI contracts.
 

@@ -106,8 +106,9 @@ class ClaudePlugins(unittest.TestCase):
                 header, body = split_skill(ROOT / f"plugins/{plugin}/skills/{name}/SKILL.md")
                 self.assertEqual(header["name"], name)
                 self.assertTrue(header["description"])
-                self.assertEqual(header["allowed-tools"], "Bash(shifts-fetch *)")
-                self.assertEqual(body.splitlines()[0], f"!`shifts-fetch skill {name}`")
+                fetch = "${CLAUDE_PLUGIN_ROOT}/bin/shifts-fetch"
+                self.assertEqual(header["allowed-tools"], f'Bash("{fetch}" *), Bash({fetch} *), Bash(shifts-fetch *)')
+                self.assertEqual(body.splitlines()[0], f'!`"{fetch}" skill {name}`')
                 self.assertIn("$ARGUMENTS", body)
 
 

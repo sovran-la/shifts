@@ -5,7 +5,7 @@ import unittest
 
 from helpers import ROOT, TempCase, call, run
 from shifts_lib import __version__
-from shifts_lib.fetch import main
+from shifts_lib.fetch import FETCH, main
 
 SEAT = "---\ndescription: d\ntools:\n  builtin: [read]\n---\n"
 
@@ -90,6 +90,23 @@ class Fetch(TempCase):
         ):
             with self.subTest(argv):
                 self.assertIn("usage:", self.fails(*argv, code=2))
+
+
+class Localize(TempCase):
+    def test_commands_name_this_copy_unless_path_finds_it(self):
+        self.make_repo(
+            {"core-a": SEAT + "Run `shifts-fetch agent a`.\n"}, {"plan": "shifts-fetch template T, or shifts-fetch.\n"}
+        )
+        ours, other = self.tmp / "ours", self.write("other/shifts-fetch", "#!/bin/sh\n").parent
+        ours.mkdir()
+        (ours / "shifts-fetch").symlink_to(ROOT / "bin/shifts-fetch")
+        (other / "shifts-fetch").chmod(0o755)
+        for path, command in ((ours, "shifts-fetch"), (other, FETCH), (self.tmp, FETCH)):
+            with self.subTest(path.name):
+                os.environ["PATH"] = str(path)
+                self.assertEqual(call(main, "agent", "a")[1], f"Run `{command} agent a`.\n")
+                body = call(main, "skill", "plan")[1].split("\n", 1)[1]
+                self.assertEqual(body, f"{command} template T, or shifts-fetch.\n")
 
 
 class EntryPoint(TempCase):

@@ -20,7 +20,7 @@ for tool in git python3; do
 done
 command -v gh >/dev/null 2>&1 || echo "note: gh is not on PATH; PR and issue commands need it"
 
-for file in bin/shifts-fetch bin/nightshift install.sh scripts/check.sh; do
+for file in bin/shifts-fetch bin/nightshift install.sh scripts/check.sh scripts/sync_plugins.py; do
     [ -x "$root/$file" ] || problem "$file is missing or not executable"
 done
 "$root/bin/nightshift" --help >/dev/null 2>&1 || problem "bin/nightshift does not run"
@@ -32,9 +32,11 @@ for name in init plan build review nightshift; do
         *) plugin=dayshift portable="dayshift-$name" ;;
     esac
     for file in "plugins/$plugin/skills/$name/SKILL.md" ".agents/skills/$portable/SKILL.md"; do
-        grep -q "shifts-fetch skill $name" "$root/$file" 2>/dev/null ||
+        grep -q "shifts-fetch\"\{0,1\} skill $name" "$root/$file" 2>/dev/null ||
             problem "$file is missing or does not fetch $name"
     done
+    "$root/plugins/$plugin/bin/shifts-fetch" skill "$name" >/dev/null ||
+        problem "plugin $plugin does not fetch $name on its own"
 done
 for name in default coding builder reviewer reviewer-deep reader; do
     "$root/bin/shifts-fetch" agent "core-$name" >/dev/null || problem "agent core-$name does not resolve"
@@ -42,6 +44,7 @@ done
 for name in AGENTS.md CLAUDE.md REVIEW.md; do
     "$root/bin/shifts-fetch" template "$name" >/dev/null || problem "template $name does not fetch"
 done
+"$root/scripts/sync_plugins.py" --check || problem "the plugins' copies are out of date"
 for file in .claude-plugin/marketplace.json \
     plugins/dayshift/.claude-plugin/plugin.json \
     plugins/nightshift/.claude-plugin/plugin.json; do

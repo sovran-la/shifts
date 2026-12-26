@@ -263,6 +263,8 @@ class Check(InstallCase):
             "bin/nightshift does not run": drop("shifts_lib/nightshift_cli.py"),
             "plugins/dayshift/skills/init/SKILL.md is missing": drop("plugins/dayshift/skills/init/SKILL.md"),
             ".agents/skills/dayshift-build/SKILL.md is missing": drop(".agents/skills/dayshift-build/SKILL.md"),
+            "copies are out of date": drop("plugins/dayshift/core/agents/core-reader.md"),
+            "plugin nightshift does not fetch nightshift": drop("plugins/nightshift/shifts_lib/resolve.py"),
             "marketplace.json is missing or not valid JSON": lambda kit: (
                 kit / ".claude-plugin/marketplace.json"
             ).write_text("{"),
