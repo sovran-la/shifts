@@ -25,6 +25,9 @@ Work out what you were given, and read the code it touches either way.
   or a data migration. Recommend `/dayshift:plan` and stop there unless the user
   wants to go on.
 
+However it was settled, the contract now has fixed text: the plan, the issue, or
+the lines the user said yes to. Use that text word for word from here on.
+
 Write no code while a question is open. If one turns up mid-build, stop and ask.
 `--fast` skips the review, never this step.
 
@@ -44,7 +47,7 @@ registered subagent with that name. Use the first arrangement your runtime
 supports.
 
 **A. Nested agents.** Dispatch one `builder` with the contract, the branch, the
-base, the verifier commands, and the mode. It runs its own paired reviewer.
+base, the verifier command, and the mode. It runs its own paired reviewer.
 
 **B. Agents, but not nested ones.** Follow the `builder` seat yourself, and
 dispatch the reviewer from this session.
@@ -59,7 +62,8 @@ In every arrangement the T1 loop is the same:
 1. Start the paired reviewer from the settled contract while the build begins.
    Use `reviewer-deep` if the work touches concurrency, persistence, auth, or
    security.
-2. Build, then run the verifier and get it green before any review.
+2. Build, then run the verifier command from `AGENTS.md` exactly as written, and
+   get it to exit 0 before any review.
 3. Send the reviewer the commit SHA, the base, and the verifier output. Send no
    rationale.
 4. Fix each valid Blocking finding with a test. Reject an invalid one with
@@ -80,9 +84,22 @@ not repair them as a side effect.
 Commit locally in meaningful units. Push and open a PR only with `--pr`. The PR
 body says what changed, why, and how it was verified. Never merge.
 
+**Record the contract.** `/dayshift:review` runs in a fresh session and can only
+check what it can find, so the contract has to travel with the change:
+
+- **Commit message, always.** The first commit of the build ends with a section
+  that starts with the line `Contract:` and holds the full text. If the contract
+  is a file in the repo or an issue, the section can be its path or number
+  instead: `Contract: docs/plans/retry.md`. Commit that file on the branch.
+- **PR body, with `--pr`.** Put the same thing under a `## Contract` heading.
+
+If the user changes the contract mid-build, record the full new text the same way
+in the next commit. The latest one counts.
+
 Report:
 
 - what changed, in a sentence or two, with the commits and the branch
-- each verifier command and its actual result
+- where the contract is recorded
+- the verifier command and its actual result
 - review rounds, what was fixed, and what was rejected and why, or **not run**
 - anything left undone, assumed, or noticed out of scope

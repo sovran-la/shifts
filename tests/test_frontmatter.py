@@ -61,6 +61,17 @@ class Accepts(unittest.TestCase):
         for text in ("", "# Hi\n---\na: b\n---\n"):
             self.assertEqual(parse_document("s", text), ({}, text))
 
+    def test_bom_and_leading_blank_lines_keep_the_frontmatter(self):
+        for prefix, line in (("\ufeff", 2), ("\n", 3), ("\n  \r\n", 4), ("\ufeff\n", 3)):
+            with self.subTest(repr(prefix)):
+                nodes, body = parse_document("s", f"{prefix}---\nextends: core-default\n---\nhi\n")
+                self.assertEqual((plain(nodes), body), ({"extends": "core-default"}, "hi\n"))
+                self.assertEqual(nodes["extends"].line, line)
+                with self.assertRaisesRegex(FrontmatterError, f"line {line}: expected"):
+                    parse_document("s", f"{prefix}---\nnonsense\n---\n")
+        self.assertEqual(parse_document("s", "\ufeff# Hi\n"), ({}, "# Hi\n"))
+        self.assertEqual(parse_document("s", "\n\n"), ({}, "\n\n"))
+
     def test_crlf_and_padded_fences(self):
         nodes, body = parse_document("s", "--- \r\na: b\r\nc:\r\n  - d\r\n---\r\nhi\r\n")
         self.assertEqual(plain(nodes), {"a": "b", "c": ["d"]})
@@ -89,6 +100,8 @@ class Rejects(unittest.TestCase):
             "lone quote": ("a: '", 2, "malformed quoted value"),
             "text after a quote": ("a: 'b' c", 2, "malformed quoted value"),
             "two quoted values": ("a: 'b' 'c'", 2, "malformed quoted value"),
+            "literal block scalar": ("a: |\n  text", 2, "block scalars"),
+            "folded block scalar": ("a: >-", 2, "block scalars"),
             "unclosed quote in a list": ("a:\n  - 'b", 3, "malformed quoted value"),
         }
         for name, (block, line, message) in cases.items():
@@ -101,6 +114,8 @@ class Rejects(unittest.TestCase):
     def test_unclosed_fence(self):
         with self.assertRaisesRegex(FrontmatterError, "never closed"):
             parse_document("s", "---\nextends: core-default\n# Body\n")
+        with self.assertRaisesRegex(FrontmatterError, "line 2: .*never closed"):
+            parse_document("s", "\n---\nextends: core-default\n")
 
 
 if __name__ == "__main__":

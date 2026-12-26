@@ -8,16 +8,14 @@ Instructions for coding agents working in this repo.
 
 ## Verifier
 
-Deterministic checks. Run all of them on the final state of every change. A
-change is not done until they pass.
+One command, run from the repo root. Run it exactly as written on the final state
+of every change. A change is done when it exits 0.
 
-| Check | Command | Baseline |
-|---|---|---|
-| Format | `<command>` | <pass, fail, or none> |
-| Lint | `<command>` | <pass, fail, or none> |
-| Typecheck | `<command>` | <pass, fail, or none> |
-| Build | `<command>` | <pass, fail, or none> |
-| Test | `<command>` | <pass, fail, or none> |
+```sh
+<format check> && <lint> && <typecheck> && <build> && <test>
+```
+
+Baseline: <passes, or which part fails today>
 
 ## Layout
 

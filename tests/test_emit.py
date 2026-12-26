@@ -123,6 +123,26 @@ class Emit(TempCase):
         self.refuses("refusing to overwrite")
         self.assertEqual((self.out / "reviewer.md").read_text(encoding="utf-8"), "hand written")
 
+    def test_never_writes_through_a_symlink(self):
+        self.out.mkdir(parents=True)
+        generated = self.write("elsewhere/live.md", "<!-- shifts old -->")
+        for target in (self.tmp / "elsewhere/dangling.md", generated):
+            with self.subTest(target.name):
+                link = self.out / "reviewer.md"
+                link.symlink_to(target)
+                self.refuses("symbolic link")
+                self.assertEqual(sorted(p.name for p in generated.parent.iterdir()), ["live.md"])
+                self.assertEqual(generated.read_text(encoding="utf-8"), "<!-- shifts old -->")
+                link.unlink()
+
+    def test_reviewer_overlay_with_a_name_still_emits(self):
+        self.overlay(reviewer="---\nextends: core-reviewer\nname: house\n---\nHouse rule.\n")
+        self.emit()
+        self.assertEqual(self.header("reviewer")[0]["name"], "house")
+        deep, body = self.header("reviewer-deep")
+        self.assertEqual(deep["name"], "reviewer-deep")
+        self.assertIn("House rule.", body)
+
     def test_unrenderable_seats_write_nothing(self):
         cases = {
             "declares no `description`": "---\ntools:\n  builtin: [read]\n---\n",

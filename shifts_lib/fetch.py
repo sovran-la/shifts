@@ -11,6 +11,7 @@ from pathlib import Path
 
 from shifts_lib import ShiftsError, __version__
 from shifts_lib.resolve import (
+    BASE_SEATS,
     CORE_PREFIX,
     Seat,
     SeatStore,
@@ -19,8 +20,6 @@ from shifts_lib.resolve import (
     validate_name,
 )
 
-# Seats other seats build on. They are never dispatched directly.
-BASE_SEATS = ("core-default", "core-coding")
 # Extra files a skill's prompt is not complete without.
 SKILL_APPENDICES = {"nightshift": ["trackers/github-issues.md"]}
 EMIT_MARKER = "<!-- shifts "
@@ -89,6 +88,9 @@ def emit_claude(out: Path) -> list[Path]:
     try:
         out.mkdir(parents=True, exist_ok=True)
         for path in rendered:
+            # Writing follows a link, even a dangling one, to outside `out`.
+            if path.is_symlink():
+                raise ShiftsError(f"refusing to write through {path}: it is a symbolic link")
             if path.exists() and EMIT_MARKER not in read_text(path):
                 raise ShiftsError(f"refusing to overwrite {path}: shifts did not generate it")
         for path, text in rendered.items():

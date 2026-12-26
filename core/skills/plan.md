@@ -73,7 +73,7 @@ not have seen this conversation.
 
 ## Done when
 - The check or test that proves each behavior
-- The verifier in `AGENTS.md` passes
+- The verifier command in `AGENTS.md` exits 0
 
 ## Risk
 Normal, or high: concurrency, persistence, auth, or security. Say why.
@@ -87,8 +87,13 @@ each land on their own, and give the order.
 
 ## 5. Hand off
 
-Show the contract and ask where it should live: this conversation, a file, or a
-GitHub issue. Then name the next step:
+Show the contract and ask where it should live: a file in the repo, a GitHub
+issue, or this conversation. Recommend one of the first two when the build or the
+review will happen in another session, because neither can see this one. Write it
+there word for word, not as a summary. A contract that stays in the conversation
+is recorded by `/dayshift:build` in its commit message.
+
+Then name the next step:
 
 - `/dayshift:build` to execute it now
 - the `nightshift` label on its issue, to execute it overnight

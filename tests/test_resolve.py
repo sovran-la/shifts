@@ -2,7 +2,7 @@
 
 import unittest
 
-from helpers import TempCase
+from helpers import ROOT, TempCase
 from shifts_lib import ShiftsError
 from shifts_lib.frontmatter import FrontmatterError
 from shifts_lib.resolve import SeatStore, claude_tools, parse_seat, validate_name
@@ -139,11 +139,49 @@ class Resolve(TempCase):
 
         store = self.store(core, {"x": seat("extends: core-x", "mine")})
         self.assertEqual(store.resolve("x").body, "core x\n\nmine")
-        self.assertEqual(store.resolve("y").body, "core x\n\ncore y")
+        # The leaf extends core-x, so it reaches the core seat built on core-x too.
+        self.assertEqual(store.resolve("y").body, "core x\n\nmine\n\ncore y")
 
         # An overlay file with a core name replaces it for every child.
+        (self.tmp / "overlay/x.md").unlink()
         store = self.store(core, {"core-x": seat("model: n", "replaced")})
         self.assertEqual(store.resolve("y").body, "replaced\n\ncore y")
+
+    def test_reviewer_overlay_reaches_reviewer_deep(self):
+        overlay = {"reviewer": seat("extends: core-reviewer\nname: house\nmodel: sonnet", "House rule.")}
+        for name, text in overlay.items():
+            self.write(f"overlay/{name}.md", text)
+        store = SeatStore(ROOT / "core/agents", self.tmp / "overlay")
+        chain = ["core-reviewer", "reviewer", "core-reviewer-deep"]
+        for name in ("reviewer-deep", "core-reviewer-deep"):
+            deep = store.resolve(name)
+            self.assertEqual(deep.chain, chain)
+            self.assertLess(deep.body.index("House rule."), deep.body.index("# Deep Review"))
+            self.assertEqual(deep.keys["model"], "sonnet")
+            # Two seats with one name could not both be emitted.
+            self.assertNotIn("name", deep.keys)
+        self.assertEqual(store.resolve("reviewer").chain, chain[:2])
+        self.assertEqual(store.resolve("reviewer").keys["name"], "house")
+
+        self.write("overlay/reviewer-deep.md", seat("extends: core-reviewer-deep", "Mine."))
+        self.assertEqual(store.resolve("reviewer-deep").chain, [*chain, "reviewer-deep"])
+
+    def test_overlay_leaves_that_do_not_lead_back_are_not_inherited(self):
+        core = {"core-x": seat("model: m", "x"), "core-y": seat("extends: core-x", "y")}
+        cases = {
+            "a replacement": {"x": seat("model: n", "other")},
+            "a leaf built on the child": {"x": seat("extends: core-y", "other")},
+            "a broken chain": {"x": seat("extends: gone", "other")},
+        }
+        for name, overlay in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.store(core, overlay).resolve("y").chain, ["core-x", "core-y"])
+
+    def test_overlay_leaves_of_base_seats_stay_leaves(self):
+        core = {"core-default": seat("model: m", "base"), "core-y": seat("extends: core-default", "y")}
+        store = self.store(core, {"default": seat("extends: core-default\nmodel: n", "mine")})
+        self.assertEqual(store.resolve("y").chain, ["core-default", "core-y"])
+        self.assertEqual(store.resolve("default").body, "base\n\nmine")
 
     def test_parents_do_not_use_the_short_name_fallback(self):
         store = self.store({"core-x": seat("model: m"), "a": seat("extends: x")})

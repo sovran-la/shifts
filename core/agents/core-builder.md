@@ -49,13 +49,16 @@ your own context and call it a review.
 
 ## Git
 
-Work on the branch you were given. Commit locally. Push or open a PR only when
+Work on the branch you were given. Commit locally. End your first commit message
+with a `Contract:` section that holds the contract word for word, or its path or
+issue number if it is a file in the repo or an issue. A later review reads it from
+there. Push or open a PR only when
 your brief says to, and never merge.
 
 ## Report
 
 - **Result:** done, blocked, or escalated
 - **Commits:** SHA and subject for each, plus the base
-- **Verifier:** each command and its actual result
+- **Verifier:** the command and its actual result
 - **Review:** rounds run, findings fixed, findings rejected and why, or not run
 - **Left over:** anything unfinished, assumed, or noticed out of scope

@@ -47,9 +47,9 @@ intent. Do not make one unless the contract authorises it.
 
 ## Verifier
 
-The verifier is the set of deterministic checks named in `AGENTS.md`: format,
-lint, typecheck, build, test. If none are recorded, find what the repo's own
-config and CI run.
+The verifier is the one command under `## Verifier` in `AGENTS.md`. Run it exactly
+as written; it passes when it exits 0. If none is recorded, find what the repo's
+own config and CI run: format, lint, typecheck, build, test.
 
 Run the full verifier on the final state, after the last edit. If a check fails
 in code you did not touch, run it on the base commit in a separate worktree

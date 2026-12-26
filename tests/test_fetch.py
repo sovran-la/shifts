@@ -28,6 +28,13 @@ class Fetch(TempCase):
         self.assertEqual(call(main, "agent", "a")[1], "A\n\nmine\n")
         self.assertEqual(call(main, "agent", "core-a")[1], "A\n")
 
+    def test_an_overlay_saved_with_a_bom_keeps_its_parent(self):
+        self.make_repo({"core-a": SEAT + "A\n"})
+        os.environ["SHIFTS_OVERLAY_DIR"] = str(self.tmp / "overlay")
+        for prefix in ("\ufeff", "\n"):
+            self.write("overlay/a.md", f"{prefix}---\nextends: core-a\n---\nmine\n")
+            self.assertEqual(call(main, "agent", "a")[1], "A\n\nmine\n")
+
     def test_skill_carries_provenance(self):
         self.make_repo(skills={"plan": "# Plan\n\n"})
         header = f"<!-- shifts {__version__} core/skills/plan.md -->\n"

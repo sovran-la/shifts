@@ -16,8 +16,19 @@ The request may name a PR number, a branch, or a base, and may carry `--deep`.
 Resolve the base and head to full SHAs. If there is no diff, say so and stop. If
 there are uncommitted changes, say that they are not covered.
 
-Find the contract: the plan, the linked issue, or the PR description. If there
-is none, the review covers correctness only, and the report says that.
+Find the contract. Use the first of these that exists:
+
+1. what the user named in the request
+2. the `## Contract` section of the PR body
+3. the latest `Contract:` section in the commits under review, which
+   `/dayshift:build` writes: `git log --format=%B <base>..<head>`
+4. the issue that the PR or the commits link
+
+A recorded contract may be a path or an issue number. Read the file at the head
+commit (`git show <head>:<path>`), or the issue. Quote the contract to the
+reviewer in full, and say in the report where it came from. Do not rebuild one
+from the diff: that only proves the code does what it does. If there is none, the
+review covers correctness only, and the report says that.
 
 ## 2. Pick the depth
 
@@ -36,7 +47,8 @@ Judge by what the hunk does, not by its file name.
 
 ## 3. Run the verifier
 
-Run the checks in `AGENTS.md` against the head commit. Use a temporary worktree
+Run the verifier command in `AGENTS.md`, exactly as written, against the head
+commit. Use a temporary worktree
 if the head is not what is checked out, and remove it afterwards. For a PR whose
 CI has finished on that exact SHA, its results will do. For a PR from someone
 you do not trust, use CI: its test suite is code that would run on this machine.

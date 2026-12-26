@@ -3,6 +3,9 @@
 Bodies concatenate parent-first. Every other key is last-writer-wins, so a
 child that names `tools:` replaces its parent's outright. `hooks:` is the one
 exception: it folds per key, and `""` survives the fold as an explicit opt-out.
+
+An overlay that extends a core seat also reaches the core seats built on it: a
+rule added in `reviewer.md` holds for `reviewer-deep` too.
 """
 
 from __future__ import annotations
@@ -15,6 +18,9 @@ from shifts_lib import ShiftsError
 from shifts_lib.frontmatter import FrontmatterError, Node, parse_document
 
 CORE_PREFIX = "core-"
+# Seats other seats build on. They are never dispatched directly, and an overlay
+# leaf of one (`default.md`) is a seat of its own, not a rule for every seat.
+BASE_SEATS = ("core-default", "core-coding")
 RUNTIMES = ("claude-code", "codex", "gemini", "opencode")
 SCALAR_KEYS = ("name", "description", "extends", "runtime", "model")
 TOOL_KEYS = ("tools", "disallowed")
@@ -160,6 +166,7 @@ class SeatStore:
 
         chain: list[Seat] = []
         current: str | None = name
+        leaf = None
         while current:
             walked = [seat.name for seat in chain]
             if current in walked:
@@ -170,9 +177,36 @@ class SeatStore:
                 raise ShiftsError(
                     f"unknown agent `{current}`{wanted_by} - available: {', '.join(self.names())}"
                 )
-            chain.append(parse_seat(current, str(path), read_text(path)))
-            current = chain[-1].keys.get("extends")
+            seat = parse_seat(current, str(path), read_text(path))
+            if leaf:
+                # The leaf lends its rules, not its identity.
+                seat.keys.pop("name", None)
+            chain.append(seat)
+            parent = seat.keys.get("extends")
+            leaf = self._overlay_leaf(parent, [*walked, current])
+            current = leaf or parent
         return _fold(chain[::-1])
+
+    def _overlay_leaf(self, parent: str | None, walked: list[str]) -> str | None:
+        """The overlay leaf to inherit through instead of the core seat `parent`.
+
+        Only a leaf whose own chain leads back to `parent` counts, and only when
+        going through it does not revisit a seat already in the chain.
+        """
+        if len(self.dirs) == 1 or not (parent or "").startswith(CORE_PREFIX) or parent in BASE_SEATS:
+            return None
+        leaf = parent[len(CORE_PREFIX) :]
+        if not (self.dirs[0] / f"{leaf}.md").is_file():
+            return None
+        current: str | None = leaf
+        seen = list(walked)
+        while current != parent:
+            path = self.find(current) if current and current not in seen else None
+            if path is None:
+                return None
+            seen.append(current)
+            current = parse_seat(current, str(path), read_text(path)).keys.get("extends")
+        return leaf
 
 
 def _fold(chain: list[Seat]) -> Seat:

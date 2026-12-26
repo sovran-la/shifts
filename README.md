@@ -28,6 +28,8 @@ cd shifts
 This installs the portable skills into `~/.agents/skills/` and links
 `shifts-fetch` and `nightshift` into `~/.local/bin/`, which has to be on your
 `PATH`. Keep the clone: the links point into it, and `git pull` updates the prompts.
+Run it again after an update. It refuses to replace a skill you edited or a link it
+does not recognise unless you add `--force`, and it finishes or changes nothing.
 
 ### Claude Code
 
@@ -71,8 +73,12 @@ model: sonnet
 Always update CHANGELOG.md.
 ```
 
-Saved as `builder.md`, that replaces the `builder` seat everywhere. To register
-the seats as Claude Code subagents, run
+Saved as `builder.md`, that replaces the `builder` seat everywhere. A
+`reviewer.md` that extends `core-reviewer` applies to `reviewer-deep` as well,
+including any `model:` it sets. To give the deep reviewer its own, add a
+`reviewer-deep.md` that extends `core-reviewer-deep`.
+
+To register the seats as Claude Code subagents, run
 `shifts-fetch --emit claude --out ~/.claude/agents`.
 
 ## Develop
@@ -85,3 +91,7 @@ python3 -m unittest discover -s tests
 Set `SHIFTS_REPO` to a checkout to try uncommitted prompt edits.
 
 See [docs/v1-spec.md](docs/v1-spec.md) for the v1 architecture and CLI contracts.
+
+## License
+
+[MIT](LICENSE)

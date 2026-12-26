@@ -20,12 +20,14 @@ typo produces an agent that silently inherited nothing or lost its tools.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Union
 
 from shifts_lib import ShiftsError
 
 FENCE = "---"
+BOM = "\ufeff"
 
 
 class FrontmatterError(ShiftsError):
@@ -51,25 +53,28 @@ class _Line:
 def parse_document(source: str, text: str) -> tuple[dict[str, Node], str]:
     """Split `text` into its frontmatter keys and its body.
 
-    A file with no opening fence is all body. `source` names the file in errors.
+    A file with no opening fence is all body. Editors add a byte order mark or
+    blank lines above the fence without showing them, so those are skipped.
+    `source` names the file in errors.
     """
+    text = text.removeprefix(BOM)
     lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip() != FENCE:
+    start = next((index for index, line in enumerate(lines) if line.strip()), 0)
+    if not lines or lines[start].rstrip() != FENCE:
         return {}, text
-    for index in range(1, len(lines)):
+    for index in range(start + 1, len(lines)):
         if lines[index].rstrip() == FENCE:
-            block = [line.rstrip("\r\n") for line in lines[1:index]]
-            return _Parser(source, block).parse(), "".join(lines[index + 1 :])
-    raise FrontmatterError(source, 1, "frontmatter opened with `---` but never closed")
+            block = [line.rstrip("\r\n") for line in lines[start + 1 : index]]
+            return _Parser(source, block, start + 2).parse(), "".join(lines[index + 1 :])
+    raise FrontmatterError(source, start + 1, "frontmatter opened with `---` but never closed")
 
 
 class _Parser:
-    def __init__(self, source: str, block: list[str]):
+    def __init__(self, source: str, block: list[str], first_line: int):
         self.source = source
         self.cursor = 0
-        # The opening fence is line 1, so the block starts on line 2.
         self.lines = [
-            line for number, raw in enumerate(block, start=2) if (line := self._scan(number, raw))
+            line for number, raw in enumerate(block, start=first_line) if (line := self._scan(number, raw))
         ]
 
     def parse(self) -> dict[str, Node]:
@@ -144,6 +149,8 @@ class _Parser:
 
     def _scalar(self, text: str, number: int) -> str:
         text = text.strip()
+        if re.fullmatch(r"[|>][-+0-9]*", text):
+            raise self._error(number, f"block scalars (`{text}`) are not supported - use one line")
         if text[:1] not in ("'", '"'):
             return text
         # The first matching quote must be the last character.

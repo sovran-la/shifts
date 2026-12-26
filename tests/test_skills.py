@@ -57,6 +57,19 @@ class Canonical(TempCase):
             self.assertEqual(self.fetch("template", name), source)
         self.assertEqual(self.fetch("template", "CLAUDE.md"), "@AGENTS.md\n")
 
+    def test_the_verifier_is_one_command(self):
+        section = self.fetch("template", "AGENTS.md").split("## Verifier\n")[1].split("\n## ")[0]
+        blocks = re.findall(r"```sh\n(.*?)```", section, re.S)
+        self.assertEqual([block.count("\n") for block in blocks], [1])
+        self.assertNotIn("|", section)
+
+    def test_the_contract_a_build_records_is_where_a_review_looks(self):
+        build, review = self.fetch("skill", "build"), self.fetch("skill", "review")
+        for place in ("`Contract:`", "`## Contract`"):
+            self.assertIn(place, build)
+            self.assertIn(place, review)
+        self.assertIn("`Contract:`", self.fetch("agent", "builder"))
+
     def test_every_fetch_command_in_a_prompt_works(self):
         """A prompt that names a seat or template we do not ship is broken."""
         found = set()
@@ -75,6 +88,7 @@ class ClaudePlugins(unittest.TestCase):
         for plugin in PLUGINS:
             manifest = load(f"plugins/{plugin}/.claude-plugin/plugin.json")
             self.assertEqual((manifest["name"], manifest["version"]), (plugin, __version__))
+            self.assertEqual(manifest["license"], "MIT")
             self.assertTrue(manifest["description"])
 
     def test_marketplace_lists_every_plugin(self):
