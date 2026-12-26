@@ -104,6 +104,11 @@ class Canonical(TempCase):
         untested = self.fetch("template", "untested.md")
         self.assertRegex(untested, r'(?m)^- ".*"$')
 
+    def test_init_cuts_adoption_branch_lists_specs_and_supports_pr(self):
+        init = self.fetch("skill", "init")
+        for token in ("dayshift/adopt-shifts", "specs: [SPEC,", "--pr", "Adopt shifts"):
+            self.assertIn(token, init)
+
     def test_dayshift_skills_cover_specs_plans_and_todos(self):
         init = self.fetch("skill", "init")
         for token in ("Checkpoint 1", "Checkpoint 2", "Checkpoint 3", "docs/specs/SPEC.md", "adopt-shifts.md", "reader"):

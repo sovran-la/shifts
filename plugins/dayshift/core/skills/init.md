@@ -4,6 +4,10 @@ Give this repo its harness and living specs: a recorded verifier, `AGENTS.md`,
 `CLAUDE.md`, `REVIEW.md`, and `docs/specs/` (`SPEC.md` + area specs) backed by
 `docs/plans/` and `docs/todo/`.
 
+The request may carry `--pr`: push the adoption branch and open an `"Adopt
+shifts"` PR once the files are committed and verified. Without `--pr`, commit
+cleanly on the adoption branch and offer to open the PR.
+
 ## 1. Discover and baseline the verifier
 
 Look at what already exists before proposing anything:
@@ -112,8 +116,9 @@ Before Checkpoint 3, verify every invariant across the files you drafted:
 
 Ask the user to confirm:
 
-1. The `Why` for `docs/plans/YYYY-MM-DD-adopt-shifts.md` (`change: none`,
-   recording the adoption of specs and harness).
+1. The `Why` for `docs/plans/YYYY-MM-DD-adopt-shifts.md` (`change: none`, and
+   `specs:` listing `SPEC` plus every added area spec name without `.md`, e.g.
+   `specs: [SPEC, auth, storage]`).
 2. Candidate repo-specific rules for `REVIEW.md` drawn from git history and
    past regressions (keep only rules they confirm).
 3. The verifier command, baseline result, and exact additions to `AGENTS.md`,
@@ -143,8 +148,26 @@ Rules when writing:
 - Never overwrite existing `AGENTS.md` or `REVIEW.md` instructions — merge
   cleanly and preserve the user's words.
 
-## 4. Report
+## 4. Branch, commit, verify, and report
 
-List the files written (specs, adoption plan, todos, harness files), the
-verifier command and real baseline result, and the suggested next step
-(`/dayshift:plan` or `/dayshift:build`). Do not commit unless the user asks.
+Never commit adoption files directly to `main` or `master`.
+
+1. **Branch:** If currently on `main` or `master`, create `dayshift/adopt-shifts`
+   before committing (otherwise stay on the current feature branch). Leave any
+   unrelated uncommitted changes alone.
+2. **Commit in reviewable order** on the branch, staging explicit paths:
+   1. Adoption plan (`docs/plans/YYYY-MM-DD-adopt-shifts.md`)
+   2. Specs (`docs/specs/SPEC.md` and `docs/specs/<area>.md`)
+   3. Todos (`docs/todo/*`, if any)
+   4. Harness (`REVIEW.md`, `AGENTS.md`, `CLAUDE.md`)
+3. **Verify:** If `AGENTS.md` records a `## Verifier` command, run it once on
+   the final commit to confirm the added docs did not trip formatting or lint
+   checks.
+4. **PR:** If `--pr` was passed (or the user asked to open the PR at Checkpoint
+   3), push the branch and open a PR titled `Adopt shifts` summarizing the
+   areas specified, todos recorded, and verifier baseline. Never merge.
+   Otherwise leave the branch local and offer to open the PR.
+
+Report the branch (and PR URL if opened), the files committed, the verifier
+command and real baseline result, and the suggested next step (`/dayshift:plan`
+or `/dayshift:build`).
