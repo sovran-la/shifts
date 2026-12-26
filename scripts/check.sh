@@ -23,7 +23,9 @@ command -v gh >/dev/null 2>&1 || echo "note: gh is not on PATH; PR and issue com
 for file in bin/shifts-fetch bin/nightshift install.sh scripts/check.sh scripts/sync_plugins.py; do
     [ -x "$root/$file" ] || problem "$file is missing or not executable"
 done
-"$root/bin/nightshift" --help >/dev/null 2>&1 || problem "bin/nightshift does not run"
+for file in bin/nightshift plugins/nightshift/bin/nightshift; do
+    "$root/$file" --help >/dev/null 2>&1 || problem "$file does not run"
+done
 
 for name in init plan build review nightshift; do
     "$root/bin/shifts-fetch" skill "$name" >/dev/null || problem "skill $name does not fetch"

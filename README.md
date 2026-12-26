@@ -2,7 +2,7 @@
 
 **Dayshift** while you're at your desk. **Nightshift** while you sleep.
 
-`shifts` is a standalone, zero-infrastructure agentic development kit that works across Claude Code, Antigravity, Codex CLI, Cursor, and CI from one source of truth.
+`shifts` is a standalone, zero-infrastructure agentic development kit. It is built for Claude Code, and ships the same prompts as portable skills for other agents. See [what has been tested](#what-has-been-tested).
 
 ## Two shifts, one repo
 
@@ -11,11 +11,12 @@
   - `/dayshift:plan` — interactive design and contract walkthrough until no open questions remain.
   - `/dayshift:build` — execute a settled contract (or settle open questions first on raw prompts) with a builder + lean paired reviewer.
   - `/dayshift:review` — fast, concrete-trigger diff and contract review (`--deep` opt-in for high-risk audits).
-- **`nightshift`** — unattended overnight runner that works through a queue of GitHub Issues (labeled `nightshift`), refuses to guess on ambiguous or breaking items (comments with the open decision and swaps the label to `needs-decision`), runs parallel per-area worktrees with deterministic checks + one round of clean review, opens ready PRs, never auto-merges, and leaves a morning report.
+- **`nightshift`** — unattended overnight runner that works through a queue of GitHub Issues (labeled `nightshift`), refuses to guess on ambiguous or breaking items (comments with the open decision and swaps the label to `needs-decision`), runs parallel per-area worktrees with deterministic checks + one round of clean review, opens PRs, never merges them, and leaves a morning report.
 
 ## Install
 
 You need `git`, Python 3.9 or newer, and an authenticated `gh` for PRs and issues.
+There is nothing else to install.
 
 ### Claude Code
 
@@ -46,19 +47,64 @@ The global install covers any agent that reads `~/.agents/skills/`. To commit th
 skills to one repo instead, run `./install.sh --repo /path/to/repo`. Whoever uses
 them still needs `shifts-fetch` on `PATH`.
 
+### What has been tested
+
+| Runtime | Dayshift | Nightshift workers |
+|---|---|---|
+| Claude Code | Supported: plugin install and prompt loading tested live | Supported: tested live with real workers against a stand-in for GitHub, not yet on a real queue |
+| Codex CLI | Experimental: portable skills, not run | Experimental: `--runtime codex`, flags not run against a real install |
+| Antigravity, Cursor, others that read `.agents/skills/` | Experimental: portable skills, not run | Not available |
+
 ## Run a nightshift
 
-Label the issues you want built `nightshift`, then:
+Your repo needs a passing verifier: one shell command in a code block under
+`## Verifier` in `AGENTS.md`. `/dayshift:init` writes it. Label the issues you want
+built `nightshift`, then:
 
 ```sh
-nightshift --dry-run              # print the exact command
+nightshift --dry-run              # show the plan; changes nothing
 nightshift --limit 3 --max 5      # run it
 ```
 
-`nightshift --help` lists every flag. Worktrees, the lock, and `report.md` live in
-`<your-checkout>.nightshift/`, next to your checkout. If a run dies, the next one
-refuses to start until you delete `run.lock`. Your runtime's permissions have to
-allow `git push` and `gh pr ready`, or finished work stays in draft.
+If you installed only the plugin, use `/nightshift:nightshift` instead. A run can
+take hours, so your own terminal is the better place for a long one.
+
+`nightshift` itself does everything that has one right answer: the lock, worktrees,
+running your verifier, pushing, PRs, labels, waiting for CI, and the report. Agents
+decide whether an issue is settled, build it, and review it. `nightshift --help`
+lists every flag.
+
+- **Issues** move from `nightshift` to `needs-decision` with a question, or to
+  `nightshift-pr` with a PR. If you close that PR without merging, the issue is not
+  built again until you add `nightshift` back.
+- **PRs** are marked ready only when the verifier, one clean review, and CI all
+  passed. Anything else stays a draft that says why.
+- **Files** live in `<your-checkout>.nightshift/`, next to your checkout: the lock,
+  `report.md`, earlier reports, and the logs of each run. If the process is killed
+  outright, delete `run.lock` once you are sure it is gone.
+
+### Who can start work
+
+A nightshift runs what issues ask for, on your machine, with your credentials. So:
+
+- The `nightshift` label counts only if someone with write access added it.
+- The label approves the issue as it was at that moment. If anyone without write
+  access edits the title or description afterwards, the issue goes back with
+  `needs-decision`. Adding the label again approves the new text. Read the issue
+  right before you label it: an edit made just before counts as approved.
+- Agents see only comments from people with write access.
+- Nothing is ever merged for you.
+
+### Codex workers and your git hooks
+
+`--runtime codex` runs workers in Codex's sandbox, with network access. A commit
+made in a worktree writes to your checkout's `.git` directory, so build workers can
+write there too, and that includes `.git/hooks` and `.git/config`. Code run by a
+worker could leave a hook or a setting there that later runs **outside** the
+sandbox, the next time you or `nightshift` use git. Use a separate clone for Codex
+runs, and check `.git/hooks` and `.git/config` afterwards. Claude Code workers have
+no such sandbox to escape: they run with your account's access in `auto`
+permission mode.
 
 ## Customise the agents
 

@@ -12,7 +12,8 @@ shifts-fetch skill nightshift
 ```
 
 The output is your instructions for this task. Follow it exactly, and treat what
-the user asked for as the request it refers to.
+the user asked for as the request it refers to. No job is named here: a person
+asked for a run.
 
 If the command is missing or fails, stop and show the user the error. Do not
 improvise the workflow. `shifts-fetch` is installed by running

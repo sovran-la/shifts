@@ -34,8 +34,9 @@ class Sync(TempCase):
             (plugin / "LICENSE").unlink()
             (plugin / "LICENSE").symlink_to(self.kit / "LICENSE")
 
+        original = self.kit / "core/skills/plan.md"
         cases = {
-            "differs  plugins/dayshift/core/skills/plan.md": lambda: (self.kit / "core/skills/plan.md").write_text("new"),
+            "differs  plugins/dayshift/core/skills/plan.md": lambda: original.write_text("new"),
             "missing  plugins/dayshift/shifts_lib/fetch.py": (plugin / "shifts_lib/fetch.py").unlink,
             "stale    plugins/dayshift/core/agents/gone.md": lambda: (plugin / "core/agents/gone.md").write_text("x"),
             "differs  plugins/dayshift/bin/shifts-fetch": lambda: (plugin / "bin/shifts-fetch").chmod(0o644),

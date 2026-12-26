@@ -33,7 +33,14 @@ PLUGINS = {
         "core/skills/build.md",
         "core/skills/review.md",
     ),
-    "nightshift": (*COMPOSER, "core/skills/nightshift.md", "trackers/*.md"),
+    "nightshift": (
+        *COMPOSER,
+        "bin/nightshift",
+        "shifts_lib/proc.py",
+        "shifts_lib/nightshift_*.py",
+        "core/skills/nightshift.md",
+        "trackers/*.md",
+    ),
 }
 # Everything under these belongs to this script. A file it did not put there is drift.
 OWNED = ("LICENSE", "bin", "shifts_lib", "core", "trackers")

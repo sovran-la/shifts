@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""A stand-in for an agent. It acts out the script FAKE_STATE holds for its job.
+
+A script is a list of steps: a string is run by `sh` in the worktree, and an object
+is written as the result file. Jobs are named `<job>-<issue>`.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+prompt = sys.argv[-1]
+job = re.search(r"^Your job is \*\*(.+)\*\*\.$", prompt, re.M)[1]
+facts = dict(re.findall(r"^- ([\w -]+): (.*)$", prompt.split("Your job is **")[1], re.M))
+number = re.search(r"/issue-(\d+)/", facts["result"])[1]
+with open(os.environ["FAKE_STATE"], encoding="utf-8") as handle:
+    state = json.load(handle)
+with open(os.path.join(os.path.dirname(os.environ["FAKE_STATE"]), "agents.log"), "a", encoding="utf-8") as log:
+    log.write(json.dumps({"job": f"{job}-{number}", "cwd": os.getcwd(), "argv": sys.argv, "facts": facts}) + "\n")
+
+default = {
+    "classify": [{"outcome": "fixable", "area": f"src/a{number}"}],
+    "build": [
+        f"echo {number} > src/new-{number}.txt && git add -A && git commit -qm 'Build {number}'",
+        {"outcome": "built", "contract": f"1. Contract {number}.", "summary": f"Built {number}.", "review": "pass"},
+    ],
+    "fix-ci": ["echo fix > fix.txt && git add -A && git commit -qm Fix", {"outcome": "built", "summary": "Fixed."}],
+}
+for step in state["agents"].get(f"{job}-{number}", default[job]):
+    if isinstance(step, str):
+        code = subprocess.run(["sh", "-c", step]).returncode
+        if code:
+            sys.exit(code)
+    else:
+        with open(facts["result"], "w", encoding="utf-8") as result:
+            json.dump(step, result)

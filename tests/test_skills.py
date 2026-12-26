@@ -47,7 +47,7 @@ class Canonical(TempCase):
     def test_nightshift_carries_its_tracker_rules(self):
         out = self.fetch("skill", "nightshift")
         self.assertLess(out.index("\n# Nightshift\n"), out.index("\n# Tracker: GitHub Issues\n"))
-        for rule in ("Never guess", "Never merge", "--remove-label nightshift --add-label needs-decision"):
+        for rule in ("Never guess", "Never merge", "`nightshift-pr`", "`comments_left_out`"):
             self.assertIn(rule, out)
 
     def test_every_template_fetches_verbatim(self):
@@ -107,7 +107,10 @@ class ClaudePlugins(unittest.TestCase):
                 self.assertEqual(header["name"], name)
                 self.assertTrue(header["description"])
                 fetch = "${CLAUDE_PLUGIN_ROOT}/bin/shifts-fetch"
-                self.assertEqual(header["allowed-tools"], f'Bash("{fetch}" *), Bash({fetch} *), Bash(shifts-fetch *)')
+                tools = f'Bash("{fetch}" *), Bash({fetch} *), Bash(shifts-fetch *)'
+                if name == "nightshift":
+                    tools += ", " + tools.replace("shifts-fetch", "nightshift")
+                self.assertEqual(header["allowed-tools"], tools)
                 self.assertEqual(body.splitlines()[0], f'!`"{fetch}" skill {name}`')
                 self.assertIn("$ARGUMENTS", body)
 

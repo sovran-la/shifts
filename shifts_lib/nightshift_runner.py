@@ -1,0 +1,217 @@
+"""One nightshift run, from the lock to the report.
+
+Python owns everything with one right answer: the lock, worktrees, batches,
+labels, pushes, CI, and the report. Agents own judgment: whether an issue is
+settled, and how to build and review it.
+"""
+
+from __future__ import annotations
+
+import shutil
+import signal
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from shifts_lib import ShiftsError, nightshift_ci, nightshift_git, nightshift_report, proc
+from shifts_lib.nightshift_gh import LIST_LIMIT, GitHub
+from shifts_lib.nightshift_model import QUEUED, SKIPPED, Settings, Unit, batches
+from shifts_lib.nightshift_unit import Context, build, classify, guarded
+from shifts_lib.nightshift_verify import read_verifier, run_verifier
+
+SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+
+
+class Interrupted(BaseException):
+    """A signal asked the run to stop. Not an Exception, so no step swallows it."""
+
+    def __init__(self, number: int):
+        super().__init__(f"stopped by {signal.Signals(number).name}")
+        self.number = number
+
+
+def execute(settings: Settings) -> int:
+    """Run once. Returns 0 when the run finished, 1 when it stopped early."""
+    for tool in ("git", "gh", settings.runtime):
+        if shutil.which(tool) is None:
+            raise ShiftsError(f"{tool} is not installed or not on PATH")
+    run_id = _new_run_id(settings.state_dir)
+    with _signals(), nightshift_git.RunLock(settings.state_dir, run_id):
+        print(f"nightshift: run {run_id} started in {settings.checkout}", file=sys.stderr)
+        run = Run(settings, run_id)
+        try:
+            run.work()
+        except ShiftsError as error:
+            run.problem = str(error)
+        except Interrupted as error:
+            run.problem = str(error)
+            return 128 + error.number
+        except BaseException as error:
+            run.problem = f"internal error: {error!r}"
+            raise
+        finally:
+            _ignore_signals()
+            run.close()
+    return 1 if run.problem else 0
+
+
+def _new_run_id(state_dir: Path) -> str:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    run_id, copy = stamp, 1
+    while (state_dir / "runs" / run_id).exists():
+        copy += 1
+        run_id = f"{stamp}-{copy}"
+    return run_id
+
+
+class _signals:
+    """Turn the first stop signal into `Interrupted`, and ignore any after it.
+
+    The report and the cleanup run after the first one and must not be cut short.
+    """
+
+    def __enter__(self):
+        self.before = {number: signal.signal(number, self._stop) for number in SIGNALS}
+
+    def __exit__(self, *_):
+        for number, handler in self.before.items():
+            signal.signal(number, handler)
+
+    @staticmethod
+    def _stop(number, _frame):
+        _ignore_signals()
+        raise Interrupted(number)
+
+
+def _ignore_signals() -> None:
+    for number in SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+
+
+class Run:
+    def __init__(self, settings: Settings, run_id: str):
+        self.settings = settings
+        self.run_id = run_id
+        self.run_dir = settings.state_dir / "runs" / run_id
+        self.base_tree = self.run_dir / "base"
+        self.base_sha = ""
+        self.units: list[Unit] = []
+        self.notes: list[str] = []
+        self.problem: str | None = None
+
+    # --- the work
+
+    def work(self) -> None:
+        context, prs = self._preflight()
+        self._read_queue(context, prs)
+        chosen = self._classify(context)
+        for batch in batches(chosen, self.settings.limit):
+            self._parallel(build, context, batch)
+
+    def _preflight(self) -> tuple[Context, list[dict]]:
+        checkout = self.settings.checkout
+        github = GitHub(checkout)
+        default = github.default_branch()
+        base = self.settings.base or default
+        base_sha = self.base_sha = nightshift_git.fetch_base(checkout, base)
+        self.notes.append(f"Base: {base} at {base_sha[:12]}. Logs: {self.run_dir}")
+        self.run_dir.mkdir(parents=True)
+
+        nightshift_git.add_base_worktree(checkout, self.base_tree, base_sha)
+        verifier = read_verifier(self.base_tree)
+        broken = run_verifier(verifier, self.base_tree, self.run_dir / "base-verifier.log")
+        if broken:
+            # No worker could tell its own breakage from what was already there.
+            raise ShiftsError(f"{broken} on the base branch, before any change. Fix {base} first")
+        self.notes.append(f"Verifier on the base: passed (`{verifier}`)")
+
+        github.ensure_labels()
+        expect_ci = nightshift_ci.expected(github, self.base_tree, base_sha)
+        prs = github.open_prs()
+        if len(prs) >= LIST_LIMIT:
+            self.notes.append(f"Only the newest {LIST_LIMIT} open PRs were checked for earlier work")
+        for pr in prs:
+            if pr["headRefName"].startswith("nightshift/"):
+                state = "draft" if pr["isDraft"] else "ready"
+                self.notes.append(f"Still open from an earlier run ({state}): {pr['url']} {pr['title']}")
+        context = Context(
+            self.settings, github, self.run_dir, self.run_id, base, base_sha, self.base_tree, verifier, expect_ci
+        )
+        return context, prs
+
+    def _read_queue(self, context: Context, prs: list[dict]) -> None:
+        for issue in context.github.queue():
+            unit = Unit(issue["number"], issue["title"], issue["url"])
+            covering = context.github.covering(prs, unit.number)
+            if covering:
+                unit.finish(SKIPPED, f"an open PR already covers it: {covering['url']}")
+            self.units.append(unit)
+
+    def _classify(self, context: Context) -> list[Unit]:
+        """Classify oldest first, and stop once `max` issues can be built."""
+        waiting = [unit for unit in self.units if unit.status == QUEUED]
+        chosen: list[Unit] = []
+        while waiting and len(chosen) < self.settings.max:
+            size = min(self.settings.limit, self.settings.max - len(chosen))
+            wave, waiting = waiting[:size], waiting[size:]
+            self._parallel(classify, context, wave)
+            chosen += [unit for unit in wave if unit.status == QUEUED]
+        return chosen
+
+    def _parallel(self, step, context: Context, units: list[Unit]) -> None:
+        """Run `step` on every unit at once and wait for all of them."""
+        with ThreadPoolExecutor(max_workers=self.settings.limit) as pool:
+            try:
+                for future in [pool.submit(guarded, step, context, unit) for unit in units]:
+                    future.result()
+            except BaseException:
+                # Leaving the pool waits for its threads, so end what they wait on.
+                proc.stop_all()
+                raise
+
+    # --- afterwards, however it went
+
+    def close(self) -> None:
+        """Clean up, then write and print the report. Never raises."""
+        proc.stop_all()
+        proc.resume()
+        self._attempt("clean up", self._remove_worktrees)
+        text = nightshift_report.render(self.run_id, self.units, self.notes, self.problem)
+        print(text)
+        self._attempt("write the report", lambda: nightshift_report.write(self.settings.state_dir, text))
+
+    def _attempt(self, what: str, step) -> None:
+        try:
+            step()
+        except Exception as error:  # noqa: BLE001 - the steps after this one still have to run
+            self.notes.append(f"Could not {what}: {error}")
+            print(f"nightshift: could not {what}: {error}", file=sys.stderr)
+
+    def _remove_worktrees(self) -> None:
+        checkout = self.settings.checkout
+        if self.base_tree.exists():
+            # Only ever used to read and test the base, so nothing in it is work.
+            self._attempt("remove the base worktree", self._remove_base)
+        for unit in self.units:
+            if not unit.worktree:
+                continue
+            try:
+                kept = self._unsaved(unit)
+                if not kept:
+                    nightshift_git.remove_worktree(checkout, unit.worktree)
+            except ShiftsError as error:
+                kept = str(error)
+            if kept:
+                self.notes.append(f"Kept the worktree for #{unit.number}, {unit.worktree} on {unit.branch}: {kept}")
+
+    def _remove_base(self) -> None:
+        nightshift_git.remove_worktree(self.settings.checkout, self.base_tree, force=True)
+
+    def _unsaved(self, unit: Unit) -> str:
+        """What would be lost with the worktree, if anything."""
+        if not nightshift_git.is_clean(unit.worktree):
+            return "it has uncommitted changes"
+        if nightshift_git.head(unit.worktree) not in (unit.pushed, self.base_sha):
+            return "it has commits that were not pushed"
+        return ""
