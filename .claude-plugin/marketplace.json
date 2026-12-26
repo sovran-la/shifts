@@ -1,0 +1,14 @@
+{
+  "name": "shifts",
+  "description": "Dayshift while you're at your desk. Nightshift while you sleep.",
+  "owner": {
+    "name": "sovran-la"
+  },
+  "plugins": [
+    {
+      "name": "dayshift",
+      "source": "./plugins/dayshift",
+      "description": "Interactive workflows where you own the decisions and agents execute settled contracts: init, plan, build, review."
+    }
+  ]
+}

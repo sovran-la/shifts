@@ -1,0 +1,15 @@
+{
+  "name": "dayshift",
+  "version": "0.1.0",
+  "description": "Interactive workflows where you own the decisions and agents execute settled contracts: init, plan, build, review.",
+  "author": {
+    "name": "sovran-la"
+  },
+  "homepage": "https://github.com/sovran-la/shifts",
+  "repository": "https://github.com/sovran-la/shifts",
+  "keywords": [
+    "planning",
+    "code-review",
+    "workflow"
+  ]
+}
