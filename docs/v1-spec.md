@@ -2,11 +2,11 @@
 
 ## Goals
 
-One standalone, public, zero-infrastructure kit shipping two plugins from a single repo (`dayshift` and `nightshift`), backed by shared canonical agent seats, deterministic verification, and runtime prompt composition (`shifts-fetch`).
+One standalone, public, zero-infrastructure kit shipping two plugins from a single repo (`dayshift` and `nightshift`), backed by shared canonical agent seats, living specs (`docs/specs/`), plans (`docs/plans/`), todos (`docs/todo/`), deterministic verification, and runtime prompt composition (`shifts-fetch`).
 
 - **Zero external runtime dependencies:** Python 3 stdlib + POSIX shell + `git` + `gh` (for PR/issue operations).
-- **Zero-to-useful in 60 seconds** in Base Mode (Spec Mode `--specs` and portable CI gates are v2).
-- **Humans own decisions; agents execute settled contracts.** Interactive planning is the default; non-interactive execution runs only when an approved plan or issue leaves zero open questions.
+- **Specs, plans, and todos as v1 defaults:** `/dayshift:init` creates living specs (`docs/specs/`), `/dayshift:plan` and `/dayshift:build` keep specs and `docs/todo/` in sync, and `--fast` provides a prototype escape hatch. Optional portable CI/semver `--gates` are v2.
+- **Humans own decisions; agents execute settled contracts.** Interactive planning is the default; non-interactive execution runs only when an approved plan, issue, or todo leaves zero open questions.
 - **Keep every source file under ~300 lines** — split logical modules cleanly instead of creating monoliths.
 
 ## Repository Layout (v1)
@@ -22,10 +22,12 @@ shifts/
 │   ├── resolve.py                 # Single-parent extends: resolver + tool mapping
 │   ├── fetch.py                   # Core prompt composer & --emit claude renderer
 │   ├── proc.py                    # Child processes: time limits, process groups, stopping
-│   ├── nightshift_cli.py          # Flags and --dry-run
-│   ├── nightshift_runner.py       # One run: preflight, queue, batches, cleanup, report
-│   ├── nightshift_unit.py         # One issue: classify, build, verify, PR, CI, ready
-│   ├── nightshift_model.py        # Settings, units, code areas, batching
+│   ├── nightshift_cli.py          # Flags (--tracker auto|issues|todo) and --dry-run
+│   ├── nightshift_runner.py       # One run: preflight, tracker selection, batches, cleanup, report
+│   ├── nightshift_unit.py         # One unit: classify, build, verify, PR, CI, ready
+│   ├── nightshift_model.py        # Settings, units, spec areas, batching
+│   ├── nightshift_todo.py         # Spec-area discovery, docs/todo/ queue, open-PR dedup, cleanup checks
+│   ├── nightshift_pr.py           # PR title/body rendering, publishing, finalization
 │   ├── nightshift_git.py          # Main checkout, lock, base, worktrees, push
 │   ├── nightshift_gh.py           # gh: queue, labels, PRs, permissions
 │   ├── nightshift_trust.py        # Who approved an issue, and edits since
@@ -35,6 +37,7 @@ shifts/
 │   └── nightshift_report.py       # Report text and rotation
 ├── scripts/
 │   ├── check.sh                   # What install.sh --check runs
+│   ├── run_e2e.sh                 # Offline + --live end-to-end suite runner
 │   └── sync_plugins.py            # Vendors files into plugins/; --check finds drift
 ├── core/
 │   ├── agents/
@@ -45,17 +48,23 @@ shifts/
 │   │   ├── core-reviewer-deep.md  # Extends core-reviewer: adversarial self-check, negative controls, probes
 │   │   └── core-reader.md         # Read-only parallel codebase explorer
 │   ├── skills/
-│   │   ├── init.md                # /dayshift:init (Base Mode)
-│   │   ├── plan.md                # /dayshift:plan (interactive design until Open questions empty)
-│   │   ├── build.md               # /dayshift:build (contract gate + builder + paired fast reviewer)
-│   │   ├── review.md              # /dayshift:review (fast default, --deep opt-in)
+│   │   ├── init.md                # /dayshift:init (verifier + living specs + adoption plan)
+│   │   ├── plan.md                # /dayshift:plan (interactive design -> docs/plans/)
+│   │   ├── build.md               # /dayshift:build (default T1 with specs/plans + --fast T0 escape hatch)
+│   │   ├── review.md              # /dayshift:review (plan/spec/todo-aware fast default, --deep opt-in)
 │   │   └── nightshift.md          # /nightshift (worker jobs: classify, build + review, fix-ci)
 │   └── templates/
-│       ├── AGENTS.md              # Minimal Base Mode repo harness template
+│       ├── AGENTS.md              # Repo harness template (single ## Verifier + specs/plans/todo rules)
 │       ├── CLAUDE.md              # @AGENTS.md import
-│       └── REVIEW.md              # Concrete-trigger review standard template
+│       ├── REVIEW.md              # Concrete-trigger review standard template
+│       ├── SPEC.md                # docs/specs/SPEC.md index template
+│       ├── area-spec.md           # docs/specs/<area>.md caller-visible behavior template
+│       ├── plan.md                # docs/plans/YYYY-MM-DD-<slug>.md template
+│       ├── todo.md                # docs/todo/<area>-<slug>.md bug todo template
+│       └── untested.md            # docs/todo/<area>-untested.md untested statements template
 ├── trackers/
-│   └── github-issues.md           # Labels, trust rules, and the decision comment
+│   ├── github-issues.md           # Labels, trust rules, and the decision comment
+│   └── todo-dir.md                # docs/todo/ queue, unattended-fix test, cleanup, open-PR dedup
 ├── plugins/                       # Self-contained; bin/, shifts_lib/, core/, trackers/ are copies
 │   ├── dayshift/
 │   │   ├── .claude-plugin/plugin.json
@@ -73,7 +82,7 @@ shifts/
 │       ├── dayshift-review/SKILL.md
 │       └── nightshift/SKILL.md
 ├── install.sh                     # Installs .agents/skills/ + bin/ globally or per-repo
-└── tests/                         # unittest suite covering all modules, CLI contracts, skills, and install.sh
+└── tests/                         # unittest + tests/e2e/ suite
 ```
 
 ## Contracts
@@ -86,7 +95,7 @@ shifts/
 - Bodies concatenate parent-first, separated by a blank line.
 - `runtime`, `model`, `tools`, `disallowed`, `name` are **last-writer-wins**.
 - `hooks` folds per key (`pre_work`, `post_work`, `timeout_secs`); `""` explicitly opts out.
-- **`runtime` and `hooks` are for external agent daemons.** A daemon that spawns agents from these same files can read which CLI to use and which commands to run before and after. shifts validates and folds both keys so the files stay compatible, but never runs a hook. Its only use of `runtime` is that `--emit claude` skips, with a message, a seat meant for another runtime.
+- **`runtime` and `hooks` are for external agent daemons.** shifts validates and folds both keys so the files stay compatible, but never runs a hook. Its only use of `runtime` is that `--emit claude` skips, with a message, a seat meant for another runtime.
 - **Canonical delegation:** `core-builder.md` declares `agent` in `tools.builtin`. `--emit claude` maps:
   - `read` -> `Read`, `write` -> `Write`, `edit` -> `Edit`, `bash` -> `Bash`, `grep` -> `Grep`, `glob` -> `Glob`
   - `agent` -> `Agent`, `SendMessage`
@@ -97,9 +106,9 @@ shifts/
 ### 2. `bin/shifts-fetch`
 
 Subcommands:
-- `shifts-fetch skill <name>` — prints canonical prompt for `<name>` (`init`, `plan`, `build`, `review`, `nightshift`). Prepends a one-line HTML provenance comment (`<!-- shifts ... -->`). When `nightshift` is fetched, includes `trackers/github-issues.md` cleanly.
+- `shifts-fetch skill <name>` — prints canonical prompt for `<name>` (`init`, `plan`, `build`, `review`, `nightshift`). Prepends a one-line HTML provenance comment (`<!-- shifts ... -->`). When `nightshift` is fetched, appends both `trackers/github-issues.md` and `trackers/todo-dir.md`.
 - `shifts-fetch agent <name>` — resolves the full `extends:` chain for `<name>` (respecting `SHIFTS_OVERLAY_DIR`) and prints the assembled body.
-- `shifts-fetch template <name>` — prints `core/templates/<name>` (`AGENTS.md`, `CLAUDE.md`, `REVIEW.md`).
+- `shifts-fetch template <name>` — prints `core/templates/<name>` from the 8-template allowlist (`AGENTS.md`, `CLAUDE.md`, `REVIEW.md`, `SPEC.md`, `area-spec.md`, `plan.md`, `todo.md`, `untested.md`).
 - `shifts-fetch --emit claude --out <dir>` — renders flattened Claude Code subagent `.md` files (with frontmatter `name`, `description`, `tools`, optional `model`) into `<dir>` for all non-base seats (`builder`, `reviewer`, `reviewer-deep`, `reader`, plus any overlay leaves). Refuses to write through a symbolic link or over a file it did not generate.
 - `skill` and `agent` output names this copy of `shifts-fetch` by its full path when `PATH` would find another one or none, so a prompt's own commands always work.
 
@@ -112,63 +121,59 @@ Environment:
 
 - **Fast Reviewer (~60–80 lines):**
   - Default model: `opus` (overridable). Read-only tools (`builtin: [read, bash, grep, glob]`).
-  - Reads **only**: the settled contract, `REVIEW.md`, the diff, callers/neighbors of changed code, and verifier output. No whole-repo mapping ceremony.
+  - Reads **only**: the settled plan/contract, touched `docs/specs/`, `REVIEW.md`, the diff, callers/neighbors of changed code, and verifier output. No whole-repo mapping ceremony.
   - Silent on anything deterministic checks (formatter, linter, typechecker, tests) enforce.
-  - **Concrete-trigger rule for Blocking findings:** must name the concrete failing input/state, reachable caller path, and visible consequence (crash, wrong output, data loss, security bug, or broken contract statement).
-  - **No monograph:** returns a short structured block directly (`Verdict: pass | needs-fixes`, numbered Blocking findings with `file:line`, trigger, and suggested fix, plus optional 1-line Minors). Never writes a file to `docs/reviews/`.
-  - Supports **Paired Review** mode (prepares from contract before code exists, then reviews commit SHA + base + test output with zero builder rationale).
+  - **Concrete-trigger rule for Blocking findings:** must name the concrete failing input/state, reachable caller path, and visible consequence (crash, wrong output, data loss, security bug, or broken spec/contract statement).
+  - **No monograph:** returns a short structured block directly (`Verdict: pass | needs-fixes`, numbered Blocking findings with `file:line`, trigger, and suggested fix, plus optional 1-line Minors). Writes a report file only when explicitly requested by a brief.
+  - Supports **Paired Review** mode (prepares from plan/specs before code exists, then reviews commit SHA + base + test output with zero builder rationale).
 - **Deep Reviewer (`core/agents/core-reviewer-deep.md`, `extends: core-reviewer`):**
   - Used for `--deep` or automatically when a diff touches concurrency, persistence, or auth/security.
-  - Adds adversarial self-check, negative controls on validation gates, isolated mutation probes, and optional persisted report.
+  - Adds adversarial self-check, negative controls on validation gates, isolated `$probe` worktree mutations, and optional brief-requested report output.
 
 ### 4. The 5 Core Skills (`core/skills/`)
 
-- **`init.md` (`/dayshift:init`):** Discovers repo build/lint/typecheck/test commands, runs baseline once, joins whatever deterministic checks exist into **one runnable shell command**, recorded in the only code block under `## Verifier` in `AGENTS.md` (does not block if a repo has no tests yet — suggests adding a test runner as a first `/dayshift:build` task), asks one confirmation, writes `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), and `REVIEW.md`.
-- **`plan.md` (`/dayshift:plan`):** Interactive design & contract with the user. Reads relevant code first (spawning parallel read-only `reader`s if the surface is wide), surfaces every real choice the code forces, iterates until **Open questions** is empty, and outputs a concise settled contract/plan, saved word for word where a later session can read it, ready for `/dayshift:build` or `/nightshift`.
+- **`init.md` (`/dayshift:init`):**
+  - Discovers repo build/lint/typecheck/test commands, baselines them once, and joins what exists into **one single-line shell command** recorded in the only code block under `## Verifier` in `AGENTS.md` (does not block when a repo has no tests yet — omits `## Verifier` only when no checks exist at all, and notes that `nightshift` requires a green verifier).
+  - Chooses one of three spec paths:
+    1. **Already initialized (`docs/specs/SPEC.md` exists):** refuses to overwrite specs; offers only to refresh `AGENTS.md`/`## Verifier`/`CLAUDE.md`/`REVIEW.md`.
+    2. **Greenfield repo:** fast interactive path drafting `docs/specs/SPEC.md`, initial area spec(s), `AGENTS.md`, `CLAUDE.md`, and `REVIEW.md`.
+    3. **Existing codebase without `docs/specs/SPEC.md`:** walks code and git history through 3 checkpoints — **Checkpoint 1** (area map) -> parallel read-only `reader` subagents per area -> **Checkpoint 2** (*"Code is evidence, not truth"*: confirmed/undecided bugs stay out of specs and go to `docs/todo/<area>-<slug>.md`; untested statements go to `docs/todo/<area>-untested.md`) -> cross-check invariants -> **Checkpoint 3** (`docs/plans/YYYY-MM-DD-adopt-shifts.md` with `change: none`, confirmed `REVIEW.md` rules, and non-destructive merge into `AGENTS.md` + `CLAUDE.md`).
+- **`plan.md` (`/dayshift:plan`):** Reads `docs/specs/SPEC.md`, touched area specs, and `docs/todo/` (using parallel `reader`s if surface is wide), works through forced choices interactively until `Open questions` is `None.`, and writes `docs/plans/YYYY-MM-DD-<slug>.md` (`title`, `specs`, `change`, optional `spec-first: true` only if requested). Out-of-scope bugs go to `docs/todo/`.
 - **`build.md` (`/dayshift:build`):**
-  - Given a settled plan or already-decided issue with zero open questions: goes straight to execution.
-  - Given a raw prompt: inspects code first, surfaces real open questions interactively (or recommends `/dayshift:plan` if scope is large), gets sign-off, *then* executes.
-  - `--fast`: T0 mode — builder + deterministic verifier, skips paired review.
-  - Default: T1 mode — spawns paired fast reviewer from the settled contract while builder works, runs deterministic verifier first, then sends only commit SHA + base + test output to reviewer, fixes valid findings, stops when no new blocking finding remains (bounded at max 3 rounds; escalates to user instead of churning).
-  - Git defaults: stay on current feature branch and commit locally; if on `main`/`master`, create `dayshift/<slug>`; only push / open PR on `--pr` or inside `nightshift`.
-  - **Durable contract:** the first commit's message ends with a `Contract:` section holding the settled contract, or the path or issue number where it lives. With `--pr` the PR body has it under `## Contract`.
+  - Default (T1): builds from a settled plan in `docs/plans/` (or settles one interactively first on a raw prompt). Commits in clean order: **plan -> spec diff (if any) -> code + tests (deleting resolved bug todos and trimming/deleting `-untested.md`)**. Records out-of-scope bugs in `docs/todo/`. Pairs a lean fast reviewer (auto-escalating to `reviewer-deep` on high-risk areas; bounded at max 3 rounds).
+  - `--fast` (T0): prototype escape hatch — skips specs, plans, and paired review for rapid exploration, and explicitly reminds the user on finish that specs, plans, and review were skipped.
+  - Git defaults: stay on current feature branch and commit locally; if on `main`/`master`, create `dayshift/<slug>`; push / open PR only on `--pr` or inside `nightshift`.
+  - **Durable contract:** the first commit ends with `Contract:` holding the plan path (`Contract: docs/plans/...`), issue number, or inline contract text; `--pr` puts it under `## Contract`.
   - Clean single-session fallback when nested subagents are unavailable (never silently self-reviews in builder context).
-- **`review.md` (`/dayshift:review`):** Clean-context review of current branch or PR against the recorded contract: the PR's `## Contract`, else the latest `Contract:` in the commits (`--deep` optional; auto-escalates concurrency/persistence/auth/security hunks).
-- **`nightshift.md` (`/nightshift`):** The judgment in an unattended run, as three jobs. Each worker process gets one job and writes one JSON result file:
-  - **classify:** `fixable` with a code `area`, or `needs-decision` with the exact question. Anything ambiguous, underspecified, or breaking needs a decision.
-  - **build:** implement, verify, commit, **1 round** of fast clean review, a fresh re-checker for blocking findings (demotes on doubt), and one round of fixes.
-  - **fix-ci:** one attempt at a CI failure.
-  - Without a job it explains how to start a run and relay its report.
+- **`review.md` (`/dayshift:review`):** Clean-context review of current branch or PR against `docs/plans/`, touched `docs/specs/`, `docs/todo/`, and `REVIEW.md` (falling back to PR `## Contract` or commit `Contract:` when a repo has no `docs/plans/`). Verifies code matches specs and resolved todos were cleaned up (`--deep` optional; auto-escalates high-risk hunks).
+- **`nightshift.md` (`/nightshift`):** Unattended worker judgment for both GitHub Issues and `docs/todo/` items, across three jobs (`classify`, `build`, `fix-ci`), each writing one JSON result file.
 
 ### 5. `bin/nightshift` Runner
 
-`nightshift [--limit N] [--max N] [--base BRANCH] [--model MODEL] [--runtime claude|codex] [--repo PATH] [--dry-run]`
+`nightshift [--limit N] [--max N] [--base BRANCH] [--model MODEL] [--runtime claude|codex] [--tracker auto|issues|todo] [--repo PATH] [--dry-run]`
 
 Python owns every step with one right answer. Workers never push, open a PR, or change a label.
 
-- **`--dry-run`** prints the checkout, the state directory, the settings, and the worker commands. It creates no file or directory, takes no lock, and calls neither GitHub nor an agent. An active lock is a note on stderr.
-- **Main checkout:** resolved from anywhere in it or in a linked worktree, including a submodule's. If git cannot say where it is, the run refuses and asks to be started there.
-- **Lock:** `<main-checkout>.nightshift/run.lock`, created atomically and released however the run ends, including on an error, SIGINT, SIGTERM, or SIGHUP. An existing lock is always refused, with its age. Exit code 3.
-- **Preflight:** fetch the base, then run the base's own verifier in a clean worktree of it. A red base, or an `AGENTS.md` without exactly one verifier command, stops the run.
-- **Queue:** open issues labeled `nightshift`, oldest first, minus any that an open PR closes. Both lists are read with `--limit 1000`.
-- **Trust:** the latest `nightshift` label must come from a user with write access, and nobody without it may have edited the title or body at or after that time. Otherwise the issue is handed back with a comment. The text that passed is saved, and is the only text workers get. Comments by people without write access are left out.
-- **Handing back:** comment first, then swap `nightshift` for `needs-decision`.
-- **Batches:** at most `--limit` at once and `--max` built in total, never two in overlapping areas at the same time. Each issue gets its own process and worktree under `<state-dir>/runs/<id>/`, on `nightshift/<date>-<number>-<slug>`.
-- **Publishing:** the runner checks the worker's commits, runs the base's verifier on them, pushes without force, opens a draft PR, and swaps `nightshift` for `nightshift-pr`. Closing that PR unmerged therefore never requeues the issue.
-- **CI:** polled for up to 30 minutes, for the exact commit pushed. No checks yet counts as pending if the repo has CI config or its base commit has checks. A result needs two matching looks, because checks register one by one.
-- **Ready:** only when the verifier, the review, and CI passed (or there is no CI). Otherwise the PR stays a draft that says why. **Never merges.**
-- **One failure ends one issue.** The rest of the run goes on.
-- **Afterwards, always:** remove worktrees with nothing unsaved in them (never a branch), file the last report as `reports/report-<its own run id>.md`, write `report.md`, print it, release the lock.
+- **`--dry-run`** prints the checkout, state directory, base, resolved tracker description, settings, and worker commands. It creates no file or directory, takes no lock, and calls neither GitHub nor an agent. An active lock is a note on stderr.
+- **Main checkout & lock:** resolved from anywhere in it or a linked worktree. `<main-checkout>.nightshift/run.lock` is created atomically and released however the run ends (including errors, SIGINT, SIGTERM, SIGHUP). Existing lock exits 3.
+- **Preflight:** fetch the base, then run the base's own verifier in a clean worktree. A red base, or an `AGENTS.md` without exactly one verifier command, stops the run before any worker starts.
+- **Tracker selection (`--tracker auto|issues|todo`, default `auto`):**
+  - `issues`: open GitHub issues labeled `nightshift` (oldest first, `--limit 1000`), minus any closed by an open PR, with maintainer label/edit trust checks and write-access comment filtering.
+  - `todo`: markdown files in `docs/todo/` on the base branch (`<area>-<slug>.md` bug todos and `<area>-untested.md` untested-statement todos). Never creates or edits GitHub issue labels.
+  - `auto`: uses `issues` when open `nightshift`-labeled GitHub issues exist; otherwise uses `todo` when `docs/todo/*.md` files exist; otherwise defaults to empty `issues`.
+- **Spec-area discovery & batching:** when `docs/specs/` exists, canonical area names come from `docs/specs/<area>.md` (excluding `SPEC.md`). Todo filenames match by longest canonical area prefix (fallback `no-area-spec`, serialized one at a time). Issue classifiers also receive canonical `spec areas`. At most `--limit` units build at once and `--max` in total; overlapping areas never run in the same batch.
+- **`docs/todo/` unattended-fix test, cleanup & open-PR dedup:**
+  - Bug todos require a concrete `What was intended` (not `Undecided`/blank) and `Callers could depend on the current behavior: No`; otherwise Nightshift records the exact open decision in `report.md` without spawning a worker, branching, or touching the file.
+  - `-untested.md` files run as one unit per file, skipping individual statements already listed as `- Covers: "<statement>"` in any open PR body; bug todos already deleted or explicitly resolved by an open PR are skipped.
+  - Before marking a todo PR ready, Python verifies the worker deleted the bug todo (or removed covered statements from `-untested.md` and deleted it if empty). Missing cleanup leaves the PR a draft explaining why.
+- **Publishing, CI, Ready & Cleanup:** same deterministic contract for both trackers — verify commits with the base's verifier, push without force, open draft PR (`Closes #N` for issues; `Resolves`/`Updates docs/todo/...` + `- Covers:` for todos, title prefixed `Nightshift:`), poll CI up to 30 minutes on exact pushed SHA (two matching looks; no CI config/base checks skips wait), allow at most one `fix-ci` attempt, mark ready only when verifier + review + CI all pass (never merge), remove clean worktrees (keeping branches), rotate previous `report.md` under `reports/`, write and print `report.md`, release lock.
 - **Codex** is experimental. Build workers need the shared git directory to be writable, which includes its hooks and config. See the README.
 
 ### 6. Packaging & `install.sh`
 
-- **Claude Code plugins** are standalone: `claude plugin install` is the only step. Each carries copies of the files it needs, written by `scripts/sync_plugins.py`, and `install.sh --check` fails if one has drifted.
+- **Claude Code plugins** are standalone: `claude plugin install` is the only step. Each carries copies of the files it needs (including all 8 templates and, for `nightshift`, both trackers), written by `scripts/sync_plugins.py`, and `install.sh --check` fails if any copy has drifted.
   - `plugins/dayshift/`: `skills/{init,plan,build,review}/SKILL.md` using `` !`"${CLAUDE_PLUGIN_ROOT}/bin/shifts-fetch" skill <name>` ``.
   - `plugins/nightshift/`: `skills/nightshift/SKILL.md`, the same way, plus `bin/nightshift`.
   - `SHIFTS_REPO` still points the bundled `shifts-fetch` at a live checkout.
-- **Portable skills (`.agents/skills/`):**
-  - Standard `agentskills.io` `SKILL.md` files for `dayshift-init`, `dayshift-plan`, `dayshift-build`, `dayshift-review`, `nightshift` — zero vendor syntax, instructs the agent to run `shifts-fetch skill <name>` on turn 1.
-- **`install.sh`:**
-  - Supports `--global` (installs `.agents/skills/` to `~/.agents/skills/` and links `bin/shifts-fetch` + `bin/nightshift` to `~/.local/bin/`) and `--repo <path>` (copies `.agents/skills/` into `<path>/.agents/skills/`), plus `--check` (validates repo integrity without modifying files).
-  - Replaces only a skill that matches a version this repo has shipped, and only a link that leads to a shifts checkout. `--force` allows the rest, but never removes a directory. Looks for every conflict first, and puts everything back if a step fails.
+- **Portable skills (`.agents/skills/`):** Standard `agentskills.io` `SKILL.md` files for `dayshift-init`, `dayshift-plan`, `dayshift-build`, `dayshift-review`, `nightshift` — zero vendor syntax, instructs the agent to run `shifts-fetch skill <name>` on turn 1.
+- **`install.sh`:** Supports `--global`, `--repo <path>`, and `--check`, refuses to overwrite locally modified skills or unrecognized links without `--force`, and rolls back atomically on failure.

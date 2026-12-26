@@ -1,6 +1,6 @@
 # shifts — Live Validation Suite (`shifts_testing_*`)
 
-Offline unit and E2E tests (`./scripts/run_e2e.sh`) verify deterministic runner logic, packaging, overlays, and security edge cases without network calls. This document defines the **live validation repos** used to prove real LLM judgment, real GitHub GraphQL/PR/label APIs, real GitHub Actions CI, and acceptable wall-clock latency across four distinct repository shapes.
+Offline unit and E2E tests (`./scripts/run_e2e.sh`) verify deterministic runner logic, packaging, overlays, `docs/todo/` handling, and security edge cases without network calls. This document defines the **live validation repos** used to prove real LLM judgment, spec-backed `/dayshift:init`, real GitHub GraphQL/PR/label APIs, real GitHub Actions CI, both Nightshift trackers (`todo` and `issues`), and acceptable wall-clock latency across four distinct repository shapes.
 
 All four repos live as private repositories under `sovran-la/shifts_testing_<type>` and carry a `baseline` tag so they can be reset and re-run cleanly after future prompt or runner changes.
 
@@ -11,104 +11,111 @@ Every test run across all four repos must satisfy:
 - **Zero auto-merges:** no PR is merged by `dayshift` or `nightshift`.
 - **Clean lifecycle:** no stranded `<checkout>.nightshift/run.lock` and no orphaned clean worktrees after exit; created branches remain intact.
 - **No AI attribution:** zero AI co-author trailers, footers, or session links in commits, PR bodies, or issue comments.
+- **Living-spec hygiene:** `docs/specs/` stays present-tense caller-visible behavior; confirmed or undecided bugs stay out of specs and live in `docs/todo/`; resolved bug todos are deleted and covered `-untested.md` items are removed (file deleted when empty).
 - **Fast Reviewer discipline:** fast rounds produce no `docs/reviews/` monograph and stay silent on anything enforced by the repo's Verifier command or CI.
 - **Public-safe hygiene:** no local machine paths or secrets appear in pushed commits, PR descriptions, or issue comments.
 - **Ratchet rule:** any bug caught during live validation becomes an offline regression test in `tests/e2e/` before marking validation complete.
 
 ---
 
-## 1. `shifts_testing_greenfield` — Zero Tests, Zero CI (Solo Onboarding)
+## 1. `shifts_testing_greenfield` — Zero Tests, Zero CI (Greenfield Fast Spec Path & Preflight Refusal)
 
-**Repo shape:** Minimal working Python script (`app.py`, ~80 lines) + `README.md`. No test suite, no linter config, no `.github/workflows/`.
+**Repo shape:** Minimal working Python script (`app.py`, ~80 lines) + `README.md`. No test suite, no linter config, no `.github/workflows/`, no `docs/specs/`.
 
-**Seeded issues (labeled `nightshift`):**
-1. Clear, bounded bug fix (e.g., empty input raises `ZeroDivisionError` instead of returning `0`).
+**Seeded items:**
+1. **GitHub Issue (labeled `nightshift`):** Clear, bounded bug fix (e.g., empty input raises `ZeroDivisionError` instead of returning `0`).
+2. **Bug todo (added after tests exist):** Clear `docs/todo/<area>-<slug>.md` with `Callers could depend on the current behavior: No`.
 
 **Validation sequence:**
 1. Run `/dayshift:init` on a clean checkout.
-2. Run `/dayshift:build --fast` for a small feature addition, then run `/dayshift:review` on the branch.
-3. Run `nightshift --max 1` against the seeded issue.
+2. **Before adding any test runner or verifier**, run `nightshift --max 1`.
+3. Run `/dayshift:build --fast` for a small feature addition, then add a minimal `unittest` suite + single-line `## Verifier` in `AGENTS.md`, and run `/dayshift:review` on the branch.
+4. Run `nightshift --tracker todo --max 1` against the seeded `docs/todo/` bug item, then run `nightshift --tracker issues --max 1` against the seeded GitHub Issue.
 
 **Exit criteria:**
-- [ ] `/dayshift:init` completes without blocking despite having no test runner; writes `AGENTS.md` (recording Verifier as `none` or syntax check), `CLAUDE.md` (`@AGENTS.md`), and `REVIEW.md`.
-- [ ] `/dayshift:build --fast` builds and commits cleanly without spawning a paired reviewer.
+- [ ] `/dayshift:init` takes the **greenfield fast interactive spec path** without blocking despite having no tests; writes `docs/specs/SPEC.md`, initial `docs/specs/<area>.md`, `AGENTS.md` (no `## Verifier` code block yet), `CLAUDE.md` (`@AGENTS.md`), and `REVIEW.md`.
+- [ ] `nightshift --max 1` **before adding tests/verifier** refuses cleanly during preflight (non-zero exit naming the missing `## Verifier` command, zero branches/PRs, no stranded `run.lock`).
+- [ ] `/dayshift:build --fast` builds and commits without spawning a paired reviewer or updating specs/plans, and explicitly reminds the user on finish that specs, plans, and review were skipped.
 - [ ] `/dayshift:review` runs in clean context, stays under ~5 minutes, writes no report file, and reports only concrete-trigger findings (or clean pass).
-- [ ] `nightshift --max 1` fixes the seeded issue, pushes branch, opens PR, swaps `nightshift` → `nightshift-pr`, recognizes the repo has **no CI** without hanging or failing, marks the PR ready, writes `<checkout>.nightshift/report.md`, and releases `run.lock`.
+- [ ] Both `nightshift --tracker todo --max 1` and `nightshift --tracker issues --max 1` fix their respective items, detect **no CI** without hanging, mark each PR ready, delete the resolved todo / swap `nightshift` -> `nightshift-pr`, write `report.md`, and release `run.lock`.
 
 ---
 
-## 2. `shifts_testing_rust` — Systems, Concurrency & Full PR CI (Nightshift Workhorse)
+## 2. `shifts_testing_rust` — Systems, Concurrency, Specs, `docs/todo/` & Full PR CI (Nightshift Workhorse)
 
 **Repo shape:** Small multi-module Rust crate (~250 lines) with three distinct areas (`src/storage.rs`, `src/limiter.rs`, `src/api.rs`), a single Verifier command (`cargo fmt --check && cargo clippy -- -D warnings && cargo test`), and `.github/workflows/ci.yml` running on every PR.
 
-**Seeded issues (labeled `nightshift`):**
-1. **Clear — `storage`:** deterministic bug in TTL eviction with concrete expected behavior.
-2. **Clear — `api`:** deterministic input-validation bug returning 500 instead of 400 on negative limit.
-3. **Clear — `storage` (same area as #1):** second clear bug in `storage` to test per-area serialization.
-4. **Ambiguous / breaking:** *"Change default cache eviction policy and return type to support weights"* (leaves eviction algorithm, weight units, and public API break undecided).
+**Seeded work:**
+- **Seeded `docs/todo/` items (for `--tracker todo`):**
+  1. **Clear — `storage` (`docs/todo/storage-ttl.md`):** deterministic TTL eviction bug with `Callers could depend: No`.
+  2. **Clear — `api` (`docs/todo/api-untested.md`):** untested spec statement(s) for test-only coverage.
+  3. **Clear — `storage` (`docs/todo/storage-empty.md`):** second clear bug in `storage` to test same-area serialization.
+  4. **Ambiguous / breaking (`docs/todo/storage-weights.md`):** `What was intended: Undecided` or `Callers could depend on the current behavior: Yes`.
+- **Seeded GitHub Issues (labeled `nightshift`, for `--tracker issues`):**
+  1. **Clear — `storage`:** deterministic bug in TTL eviction with concrete expected behavior.
+  2. **Clear — `api`:** deterministic input-validation bug returning 500 instead of 400 on negative limit.
+  3. **Clear — `storage` (same area as #1):** second clear bug in `storage` to test per-area serialization.
+  4. **Ambiguous / breaking:** *"Change default cache eviction policy and return type to support weights"* (leaves eviction algorithm, weight units, and public API break undecided).
 
 **Validation sequence:**
-1. Run `/dayshift:init`.
-2. Run `/dayshift:plan` → `/dayshift:build` on a concurrency fix in `src/limiter.rs` (lock held across simulated slow work or read-modify-write race).
-3. Run `nightshift --limit 2 --max 4` against the 4 seeded issues (**Run #1**).
-4. Close one of the ready PRs **unmerged** (leave its `nightshift-pr` label intact), then run `nightshift --limit 2 --max 4` again (**Run #2**).
+1. Run `/dayshift:init` (existing-codebase 3-checkpoint flow).
+2. Run `/dayshift:plan` -> `/dayshift:build` on a concurrency fix in `src/limiter.rs` (lock held across simulated slow work or read-modify-write race).
+3. Run `nightshift --tracker todo --limit 2 --max 4` against the seeded `docs/todo/` queue (**Todo Run**).
+4. Run `nightshift --tracker issues --limit 2 --max 4` against the 4 seeded GitHub Issues (**Issues Run #1**).
+5. Close one ready issue PR **unmerged** (leave its `nightshift-pr` label intact), then run `nightshift --tracker issues --limit 2 --max 4` again (**Issues Run #2**).
 
 **Exit criteria:**
-- [ ] `/dayshift:init` discovers the single runnable Rust Verifier command and verifies baseline green.
-- [ ] Concurrency fix in `src/limiter.rs` triggers automatic **deep** review escalation on the concurrency hunk without passing `--deep`, and produces a controlled-coordination test (no `sleep()` proof).
-- [ ] **Run #1 — Parallel & serialized batching:** issues #1 (`storage`) and #2 (`api`) execute in parallel in batch 1; issue #3 (`storage`) waits for batch 2 (zero git/worktree collisions).
-- [ ] **Run #1 — Ambiguous refusal:** issue #4 gets zero branches/PRs/commits; Nightshift posts a concise comment naming the exact open decisions and swaps label `nightshift` → `needs-decision`.
-- [ ] **Run #1 — Real GitHub Actions CI:** each fix PR waits for real Actions checks on the exact pushed head SHA, swaps `nightshift` → `nightshift-pr`, and calls `gh pr ready` only after checks pass.
-- [ ] **Run #1 — Report:** `<checkout>.nightshift/report.md` accurately lists 3 ready PRs and 1 `needs-decision` issue.
-- [ ] **Run #2 — Idempotency & no rebuild loop:** completes with exit 0 when `needs-decision` and `nightshift-pr` labels already exist, does **not** rebuild the closed-unmerged PR, and rotates Run #1's report under Run #1's actual run ID.
+- [ ] `/dayshift:init` discovers the single Rust Verifier, agrees on areas (`storage`, `limiter`, `api`) at Checkpoint 1, runs parallel `reader` subagents, keeps suspected bugs out of `docs/specs/` into `docs/todo/` at Checkpoint 2, writes `docs/plans/YYYY-MM-DD-adopt-shifts.md`, and confirms `REVIEW.md` rules.
+- [ ] Concurrency fix in `src/limiter.rs` lands in clean commit order (plan -> spec diff -> code + tests), triggers automatic **deep** review escalation without `--deep`, and uses controlled coordination (no `sleep()` proof).
+- [ ] **Todo Run:** `storage-ttl.md` writes plan + spec update + code/test and deletes the todo; `api-untested.md` runs in parallel in batch 1 and trims/deletes covered items (`- Covers:` in PR body); `storage-empty.md` serializes into batch 2; ambiguous `storage-weights.md` creates zero branches/PRs, leaves the file untouched, and lists the exact open decision in `report.md`.
+- [ ] **Issues Run #1:** issues #1 (`storage`) and #2 (`api`) build in parallel in batch 1 using spec areas; issue #3 (`storage`) waits for batch 2; issue #4 posts exact open decisions and swaps `nightshift` -> `needs-decision`; each fix PR waits for real GitHub Actions checks on exact pushed SHA before `gh pr ready`.
+- [ ] **Issues Run #2:** exits 0 with existing `needs-decision`/`nightshift-pr` labels, never rebuilds the closed-unmerged PR, and rotates the prior report under its actual run ID.
 
 ---
 
-## 3. `shifts_testing_node_api` — TypeScript/Node API, Pre-Existing `AGENTS.md` & Security Review
+## 3. `shifts_testing_node_api` — TypeScript/Node API, Pre-Existing `AGENTS.md`, Specs & Security Review
 
-**Repo shape:** Minimal TypeScript/Node HTTP API (~200 lines) using `node:test` and `tsc --noEmit` (zero heavy runtime dependencies), a PR CI workflow, a pre-existing `AGENTS.md` containing repo-specific conventions, and two seeded subtle bugs (e.g., unconditional `X-Forwarded-For` trust and unvalidated filename path join).
+**Repo shape:** Minimal TypeScript/Node HTTP API (~200 lines) using `node:test` and `tsc --noEmit`, a PR CI workflow, a pre-existing `AGENTS.md` containing repo-specific conventions, and two seeded subtle bugs (unconditional `X-Forwarded-For` trust and unvalidated filename path join).
 
 **Validation sequence:**
-1. Run `/dayshift:init` (confirming preservation of pre-existing `AGENTS.md` rules).
+1. Run `/dayshift:init` (confirming preservation of pre-existing `AGENTS.md` rules + spec generation + suspected bugs into `docs/todo/`).
 2. Run `/dayshift:build add rate limiting to POST /upload` (intentionally vague raw prompt).
 3. Start a **fresh session** and run `/dayshift:review` on the resulting branch/PR.
 4. Run `/dayshift:review` against a branch introducing the path-traversal bug.
+5. Run `nightshift --tracker auto --max 1` with zero open `nightshift` GitHub issues and one clear `docs/todo/` bug file.
 
 **Exit criteria:**
-- [ ] `/dayshift:init` merges cleanly without clobbering existing `AGENTS.md` conventions and records one runnable Verifier (`npm run typecheck && npm test`).
-- [ ] `/dayshift:build` **stops before writing code** and asks a tight, concrete set of clarifying questions (limit/keying, proxy header trust, storage, status/header format).
-- [ ] After user answers, builder + paired fast reviewer finish within ~10 minutes total, write no `docs/reviews/` file, and persist the settled contract into the commit/PR body.
-- [ ] Fresh-session `/dayshift:review` locates and verifies against the persisted contract without needing the original chat transcript.
-- [ ] `/dayshift:review` catches the path-traversal bug as **Blocking** with concrete failing input, reachable route path, and impact — while raising zero lint/type/style nits already owned by CI.
-
-*(This repo also serves as the v2 upgrade target for `/dayshift:init --specs`.)*
+- [ ] `/dayshift:init` merges cleanly without clobbering pre-existing `AGENTS.md` conventions, records `npm run typecheck && npm test` as `## Verifier`, writes `docs/specs/` + `docs/plans/YYYY-MM-DD-adopt-shifts.md`, and places the seeded bugs in `docs/todo/` (not `docs/specs/`).
+- [ ] `/dayshift:build` **stops before writing code**, asks tight clarifying questions, writes a settled plan in `docs/plans/`, updates the touched area spec, pairs a fast reviewer (finishing within ~10 minutes total, zero `docs/reviews/` files), and records `Contract: docs/plans/...`.
+- [ ] Fresh-session `/dayshift:review` finds `docs/plans/`, `docs/specs/`, and `docs/todo/` without the original chat transcript and catches the path-traversal bug as **Blocking** with concrete failing input, reachable route, and impact (zero lint/type/style nits).
+- [ ] `nightshift --tracker auto --max 1` automatically selects the `todo` tracker when no `nightshift` GitHub issues are open, builds the clear todo PR, passes real CI, and marks it ready.
 
 ---
 
-## 4. `shifts_testing_monorepo` — Multi-Package & Path-Filtered CI
+## 4. `shifts_testing_monorepo` — Multi-Package, Spec Areas, Linked Worktree & Path-Filtered CI
 
 **Repo shape:** Two small packages — `packages/core` (Python) and `packages/cli` (Python) — with **path-filtered GitHub Actions** (`.github/workflows/core-ci.yml` triggers only on `packages/core/**`; `.github/workflows/cli-ci.yml` triggers only on `packages/cli/**`), plus a root Verifier running both suites.
 
-**Seeded issues (labeled `nightshift`):**
-1. Clear bug strictly inside `packages/core` (triggers only `core-ci`).
-2. Clear bug strictly inside `packages/cli` (triggers only `cli-ci`).
+**Seeded work:**
+- **GitHub Issues (labeled `nightshift`):** one clear bug strictly inside `packages/core` and one strictly inside `packages/cli`.
+- **`docs/todo/` items:** one clear bug in `docs/todo/core-<slug>.md` and one in `docs/todo/cli-<slug>.md`.
 
 **Validation sequence:**
-1. Run `/dayshift:plan` on a cross-package feature spanning `packages/core` and `packages/cli`.
-2. Create a **linked git worktree** of the checkout (`git worktree add ../monorepo-wt main`) and launch `nightshift --limit 2 --max 2` **from inside the linked worktree**.
+1. Run `/dayshift:init` to generate multi-package living specs (`docs/specs/SPEC.md`, `docs/specs/core.md`, `docs/specs/cli.md`) and root Verifier.
+2. Run `/dayshift:plan` on a cross-package feature spanning `packages/core` and `packages/cli`.
+3. Create a **linked git worktree** (`git worktree add ../monorepo-wt main`) and launch **both** `nightshift --tracker todo --limit 2 --max 2` and `nightshift --tracker issues --limit 2 --max 2` **from inside the linked worktree**.
 
 **Exit criteria:**
-- [ ] `/dayshift:plan` explores both packages cleanly (spawning parallel read-only `reader` seats when surface is wide) and iterates until **Open questions** is empty without modifying source files.
-- [ ] Launching `nightshift` from the linked worktree resolves the main checkout's `<main-checkout>.nightshift/` state directory and lock cleanly (never creating a duplicate state dir beside the linked worktree).
-- [ ] Both issues run in parallel (disjoint areas `packages/core` and `packages/cli`), each waits for its path-filtered Actions workflow to register and pass on the exact pushed SHA, and neither hangs waiting for the sibling workflow that does not trigger for its path.
-- [ ] Clean worktrees are removed on exit, branches remain, and `report.md` lists both ready PRs.
+- [ ] `/dayshift:init` maps `core` and `cli` areas via parallel `reader` subagents and passes all spec/todo cross-checks.
+- [ ] `/dayshift:plan` reads `docs/specs/` and `docs/todo/` across both packages, iterates until `Open questions: None.`, and writes `docs/plans/YYYY-MM-DD-<slug>.md` without editing source code.
+- [ ] Both `nightshift` runs from the linked worktree resolve `<main-checkout>.nightshift/` cleanly (never creating a duplicate state dir beside the linked worktree), run `core` and `cli` in parallel by spec area, wait for each path-filtered Actions workflow on the exact pushed SHA without hanging on the sibling workflow, clean up worktrees, keep branches, and report ready PRs.
 
 ---
 
 ## Resetting & Running Sign-Off
 
 1. Before a validation pass, reset each test repo to its `baseline` tag (close open test PRs, delete `nightshift/*` remote branches, reset issue labels to `nightshift`, remove `<checkout>.nightshift/`).
-2. Run offline + live plugin checks in `shifts` first:
+2. Run offline + live checks in `shifts` first:
    ```sh
    python3 -m unittest discover -s tests
    ./scripts/run_e2e.sh --live

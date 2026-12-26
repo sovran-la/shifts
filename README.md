@@ -6,12 +6,14 @@
 
 ## Two shifts, one repo
 
-- **`dayshift`** — interactive, human-in-the-loop workflows where you own the decisions and agents execute settled contracts fast:
-  - `/dayshift:init` — discover your repo's deterministic verifier (lint, typecheck, tests) and drop a lightweight `AGENTS.md` + `REVIEW.md` harness.
-  - `/dayshift:plan` — interactive design and contract walkthrough until no open questions remain.
-  - `/dayshift:build` — execute a settled contract (or settle open questions first on raw prompts) with a builder + lean paired reviewer.
-  - `/dayshift:review` — fast, concrete-trigger diff and contract review (`--deep` opt-in for high-risk audits).
-- **`nightshift`** — unattended overnight runner that works through a queue of GitHub Issues (labeled `nightshift`), refuses to guess on ambiguous or breaking items (comments with the open decision and swaps the label to `needs-decision`), runs parallel per-area worktrees with deterministic checks + one round of clean review, opens PRs, never merges them, and leaves a morning report.
+- **`dayshift`** — interactive, human-in-the-loop workflows built around living specs (`docs/specs/`), plans (`docs/plans/`), and known work (`docs/todo/`):
+  - `/dayshift:init` — discover your repo's deterministic verifier, generate living specs (`docs/specs/`), capture suspected bugs and untested statements in `docs/todo/`, and write `AGENTS.md`, `CLAUDE.md`, and `REVIEW.md`.
+  - `/dayshift:plan` — read specs and `docs/todo/`, work through forced choices interactively until no open questions remain, and save a settled plan in `docs/plans/`.
+  - `/dayshift:build` — execute a settled plan in clean commit order (plan -> spec diff -> code + tests + todo cleanup) with a builder + lean paired reviewer, or pass `--fast` as a prototype escape hatch that skips specs, plans, and review.
+  - `/dayshift:review` — fast, concrete-trigger diff review against `docs/plans/`, `docs/specs/`, `docs/todo/`, and `REVIEW.md` (`--deep` opt-in for high-risk audits).
+- **`nightshift`** — unattended overnight runner that works through either GitHub Issues (labeled `nightshift`) or `docs/todo/` items (`--tracker auto|issues|todo`), refuses to guess on ambiguous or breaking items, runs parallel per-area worktrees with deterministic checks + one round of clean review, opens PRs, never merges them, and leaves a morning report.
+
+*(Optional portable CI and semver `--gates` are planned for v2.)*
 
 ## Install
 
@@ -26,8 +28,8 @@ claude plugin install dayshift@shifts
 claude plugin install nightshift@shifts
 ```
 
-That is the whole install. Each plugin carries its own copy of the prompts and the
-commands it needs, and works without the other.
+That is the whole install. Each plugin carries its own copy of the prompts, templates,
+and commands it needs, and works without the other.
 
 ### Portable (Antigravity, Codex, Cursor, raw CLI)
 
@@ -58,32 +60,48 @@ them still needs `shifts-fetch` on `PATH`.
 ## Run a nightshift
 
 Your repo needs a passing verifier: one shell command in a code block under
-`## Verifier` in `AGENTS.md`. `/dayshift:init` writes it. Label the issues you want
-built `nightshift`, then:
+`## Verifier` in `AGENTS.md`. `/dayshift:init` writes it. Queue work either by
+labeling GitHub issues `nightshift` or by keeping bug/untested items in `docs/todo/`,
+then:
 
 ```sh
-nightshift --dry-run              # show the plan; changes nothing
-nightshift --limit 3 --max 5      # run it
+nightshift --dry-run                      # show the plan; changes nothing
+nightshift --limit 3 --max 5              # default: --tracker auto
+nightshift --tracker todo --limit 2       # work only docs/todo/*.md
+nightshift --tracker issues --limit 3     # work only GitHub issues labeled nightshift
 ```
 
 If you installed only the plugin, use `/nightshift:nightshift` instead. A run can
 take hours, so your own terminal is the better place for a long one.
 
 `nightshift` itself does everything that has one right answer: the lock, worktrees,
-running your verifier, pushing, PRs, labels, waiting for CI, and the report. Agents
-decide whether an issue is settled, build it, and review it. `nightshift --help`
-lists every flag.
+spec-area batching, running your verifier, pushing, PRs, labels, waiting for CI, and
+the report. Agents decide whether an item is settled, build it, and review it.
+`nightshift --help` lists every flag.
 
-- **Issues** move from `nightshift` to `needs-decision` with a question, or to
-  `nightshift-pr` with a PR. If you close that PR without merging, the issue is not
-  built again until you add `nightshift` back.
-- **PRs** are marked ready only when the verifier, one clean review, and CI all
-  passed. Anything else stays a draft that says why.
+- **Trackers (`--tracker auto|issues|todo`):** `auto` (default) runs open GitHub
+  issues labeled `nightshift` when any exist, and otherwise falls back to
+  `docs/todo/*.md`. Pass `--tracker issues` or `--tracker todo` to select one
+  explicitly.
+- **GitHub Issues:** move from `nightshift` to `needs-decision` with a question, or
+  to `nightshift-pr` with a PR. If you close that PR without merging, the issue is
+  not built again until you add `nightshift` back.
+- **`docs/todo/` items:** bug todos (`docs/todo/<area>-<slug>.md`) run unattended
+  only when `What was intended` is concrete and `Callers could depend on the current
+  behavior` is `No`; fix PRs delete the todo file (and update `docs/plans/` and
+  `docs/specs/` when behavior changes). Untested-statement todos
+  (`docs/todo/<area>-untested.md`) skip items already listed as `- Covers:` in open
+  PRs, remove covered items, and delete the file when empty. Ambiguous todos are left
+  untouched and listed with their exact open decision in `report.md`.
+- **Spec areas:** when `docs/specs/<area>.md` files exist, units in the same area
+  never run in the same batch while disjoint areas run in parallel.
+- **PRs** are marked ready only when the verifier, todo cleanup (if applicable), one
+  clean review, and CI all passed. Anything else stays a draft that says why.
 - **Files** live in `<your-checkout>.nightshift/`, next to your checkout: the lock,
   `report.md`, earlier reports, and the logs of each run. If the process is killed
   outright, delete `run.lock` once you are sure it is gone.
 
-### Who can start work
+### Who can start work (GitHub Issues)
 
 A nightshift runs what issues ask for, on your machine, with your credentials. So:
 
@@ -136,11 +154,12 @@ python3 -m unittest discover -s tests
 ```
 
 `./scripts/run_e2e.sh` runs the offline end-to-end suite (`tests/e2e/`) covering
-standalone plugin copies, `install.sh` workflows and drift checks, overlay chains
-and `--emit claude`, and full `nightshift` runs against a real bare `origin.git`
-remote with stand-in `gh` and worker CLIs. Add `--live` to also run
-`./install.sh --check`, `claude plugin validate --strict`, and a standalone
-plugin load smoke check when `claude` is on `PATH`.
+standalone plugin copies (all 8 templates and both trackers), `install.sh` workflows
+and drift checks, overlay chains and `--emit claude`, and full `nightshift` runs for
+both GitHub Issues and `docs/todo/` (`--tracker auto|todo`) against a real bare
+`origin.git` remote with stand-in `gh` and worker CLIs. Add `--live` to also run
+`./install.sh --check`, `claude plugin validate --strict`, and a standalone plugin
+load smoke check when `claude` is on `PATH`.
 
 Set `SHIFTS_REPO` to a checkout to try uncommitted prompt edits. The installed
 plugins honour it too.

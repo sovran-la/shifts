@@ -14,7 +14,16 @@ except ImportError:
     from harness import E2ECase, ROOT, clean_env, run_cmd, snapshot
 
 SKILLS = ("dayshift-build", "dayshift-init", "dayshift-plan", "dayshift-review", "nightshift")
-TEMPLATES = ("AGENTS.md", "CLAUDE.md", "REVIEW.md")
+TEMPLATES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "REVIEW.md",
+    "SPEC.md",
+    "area-spec.md",
+    "plan.md",
+    "todo.md",
+    "untested.md",
+)
 CORE_AGENTS = (
     "core-default",
     "core-coding",
@@ -78,15 +87,26 @@ class StandalonePluginsE2E(E2ECase):
             ["builder.md", "reader.md", "reviewer-deep.md", "reviewer.md"],
         )
 
-        # Nightshift plugin works in isolation too (skill + tracker + agents + nightshift CLI).
+        # Nightshift plugin works in isolation too (skill + both trackers + templates + agents + CLI).
         nightshift = self._isolate_plugin("nightshift")
         night_fetch = nightshift / "bin" / "shifts-fetch"
         done = run_cmd(night_fetch, "skill", "nightshift", cwd=self.tmp, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("core/skills/nightshift.md", done.stdout)
+        self.assertIn("# Tracker: GitHub Issues", done.stdout)
         self.assertIn("needs-decision", done.stdout)
         self.assertIn("nightshift-pr", done.stdout)
+        self.assertIn("# Tracker: `docs/todo/`", done.stdout)
+        self.assertIn('- Covers: "<statement>"', done.stdout)
+        self.assertIn(str(night_fetch), done.stdout)
         self.assertNotIn(str(ROOT), done.stdout)
+
+        for template in TEMPLATES:
+            with self.subTest(plugin="nightshift", template=template):
+                tpl = run_cmd(night_fetch, "template", template, cwd=self.tmp, env=env)
+                self.assertEqual(tpl.returncode, 0, tpl.stderr)
+                expected = (ROOT / "core" / "templates" / template).read_text(encoding="utf-8")
+                self.assertEqual(tpl.stdout, expected)
 
         for agent in ("builder", "reviewer", "reviewer-deep", "reader"):
             done = run_cmd(night_fetch, "agent", agent, cwd=self.tmp, env=env)
@@ -99,6 +119,12 @@ class StandalonePluginsE2E(E2ECase):
         dry = run_cmd(nightshift / "bin" / "nightshift", "--dry-run", "--repo", repo, cwd=self.tmp, env=env)
         self.assertEqual(dry.returncode, 0, dry.stderr)
         self.assertIn(f"checkout:  {repo}", dry.stdout)
+        self.assertIn("tracker:   auto", dry.stdout)
+        dry_todo = run_cmd(
+            nightshift / "bin" / "nightshift", "--dry-run", "--tracker", "todo", "--repo", repo, cwd=self.tmp, env=env
+        )
+        self.assertEqual(dry_todo.returncode, 0, dry_todo.stderr)
+        self.assertIn("tracker:   todo (docs/todo/*.md)", dry_todo.stdout)
 
     def test_shifts_repo_override_from_isolated_plugin(self) -> None:
         dayshift = self._isolate_plugin("dayshift")
