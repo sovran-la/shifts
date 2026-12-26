@@ -30,7 +30,12 @@ class ClaudeIsoTests(unittest.TestCase):
         settings = json.loads(no_persist[no_persist.index("--settings") + 1])
         self.assertEqual(
             settings,
-            {"autoMemoryEnabled": False, "claudeMdExcludes": ["/tmp/custom-claude/CLAUDE.md"]},
+            {
+                "attribution": {"commit": "", "pr": "", "sessionUrl": False},
+                "includeCoAuthoredBy": False,
+                "autoMemoryEnabled": False,
+                "claudeMdExcludes": ["/tmp/custom-claude/CLAUDE.md"],
+            },
         )
 
         persist = claude_iso.claude_isolation_args(persist_session=True, env=env)

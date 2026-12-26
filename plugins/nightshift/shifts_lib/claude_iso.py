@@ -35,6 +35,8 @@ def claude_isolation_args(*, persist_session: bool = False, env: Mapping[str, st
     if not persist_session:
         args.append("--no-session-persistence")
     settings = {
+        "attribution": {"commit": "", "pr": "", "sessionUrl": False},
+        "includeCoAuthoredBy": False,
         "autoMemoryEnabled": False,
         "claudeMdExcludes": [str(claude_dir(env) / "CLAUDE.md")],
     }

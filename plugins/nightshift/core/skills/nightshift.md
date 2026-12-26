@@ -24,6 +24,8 @@ If your brief names no job, a person asked for a run. Go to
   another worktree, or anything in the git directory beyond your own commits.
 - **Run agents in the foreground** and wait for them. Your session ends with your
   turn and takes background agents with it.
+- **No AI attribution.** Never add `Co-Authored-By` trailers, tool attribution,
+  or session links to commits, PRs, or comments.
 
 Your brief names either an `issue` JSON file (GitHub Issues tracker) or a `todo`
 JSON file (`docs/todo/` tracker). Use that copy and do not fetch the issue again:

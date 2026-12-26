@@ -92,7 +92,8 @@ recommending `/dayshift:plan` and `/dayshift:review` before shipping).
 ## 4. Finish
 
 Push and open a PR only with `--pr`. The PR body states what changed, why, how
-it was verified, and includes `## Contract`. Never merge.
+it was verified, and includes `## Contract`. Never merge, and never add AI
+attribution, `Co-Authored-By` trailers, or session links to commits or PRs.
 
 **Record the contract** so a fresh `/dayshift:review` session can always find it:
 

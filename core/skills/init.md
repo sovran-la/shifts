@@ -150,7 +150,8 @@ Rules when writing:
 
 ## 4. Branch, commit, verify, and report
 
-Never commit adoption files directly to `main` or `master`.
+Never commit adoption files directly to `main` or `master`, and never add AI
+attribution, `Co-Authored-By` trailers, or session links to commits or PRs.
 
 1. **Branch:** If currently on `main` or `master`, create `dayshift/adopt-shifts`
    before committing (otherwise stay on the current feature branch). Leave any
