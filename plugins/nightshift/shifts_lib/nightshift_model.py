@@ -30,6 +30,7 @@ class Settings:
     model: str | None = None
     runtime: str = "claude"
     tracker: str = "auto"
+    isolated: bool = False
 
 
 @dataclass

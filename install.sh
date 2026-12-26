@@ -6,14 +6,14 @@ set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 skills_src="$root/.agents/skills"
-commands="shifts-fetch nightshift"
+commands="shifts-fetch dayshift nightshift"
 
 usage() {
     cat <<'USAGE'
 Usage: ./install.sh --global [--force] | --repo <path> [--force] | --check
 
-  --global        install the skills to ~/.agents/skills and link shifts-fetch
-                  and nightshift into ~/.local/bin
+  --global        install the skills to ~/.agents/skills and link shifts-fetch,
+                  dayshift, and nightshift into ~/.local/bin
   --repo <path>   copy the skills into <path>/.agents/skills
   --force         replace changed or foreign files and links instead of refusing
   --check         verify this checkout is complete and working; changes nothing

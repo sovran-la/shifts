@@ -28,6 +28,9 @@ COMPOSER = (
 PLUGINS = {
     "dayshift": (
         *COMPOSER,
+        "bin/dayshift",
+        "shifts_lib/claude_iso.py",
+        "shifts_lib/dayshift_cli.py",
         "core/skills/init.md",
         "core/skills/plan.md",
         "core/skills/build.md",
@@ -36,6 +39,7 @@ PLUGINS = {
     "nightshift": (
         *COMPOSER,
         "bin/nightshift",
+        "shifts_lib/claude_iso.py",
         "shifts_lib/proc.py",
         "shifts_lib/nightshift_*.py",
         "core/skills/nightshift.md",

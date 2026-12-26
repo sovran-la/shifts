@@ -20,10 +20,10 @@ for tool in git python3; do
 done
 command -v gh >/dev/null 2>&1 || echo "note: gh is not on PATH; PR and issue commands need it"
 
-for file in bin/shifts-fetch bin/nightshift install.sh scripts/check.sh scripts/sync_plugins.py; do
+for file in bin/shifts-fetch bin/dayshift bin/nightshift install.sh scripts/check.sh scripts/sync_plugins.py; do
     [ -x "$root/$file" ] || problem "$file is missing or not executable"
 done
-for file in bin/nightshift plugins/nightshift/bin/nightshift; do
+for file in bin/dayshift plugins/dayshift/bin/dayshift bin/nightshift plugins/nightshift/bin/nightshift; do
     "$root/$file" --help >/dev/null 2>&1 || problem "$file does not run"
 done
 

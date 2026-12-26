@@ -7,7 +7,7 @@ import unittest
 from helpers import ROOT, TempCase, run
 
 SKILLS = ["dayshift-build", "dayshift-init", "dayshift-plan", "dayshift-review", "nightshift"]
-COMMANDS = ["nightshift", "shifts-fetch"]
+COMMANDS = ["dayshift", "nightshift", "shifts-fetch"]
 
 
 def snapshot(directory):

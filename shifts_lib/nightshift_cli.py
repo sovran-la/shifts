@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from shifts_lib import ShiftsError, __version__, nightshift_agent, nightshift_git, nightshift_runner
+from shifts_lib.claude_iso import is_isolated
 from shifts_lib.nightshift_model import TRACKERS, Settings
 
 EXIT_FAILED = 1  # argparse uses 2 for bad flags
@@ -59,6 +60,11 @@ def _parser() -> argparse.ArgumentParser:
         help="work queue: auto, issues, or todo (default auto)",
     )
     parser.add_argument("--repo", type=Path, default=Path("."), metavar="PATH", help="repo to work on (default: here)")
+    parser.add_argument(
+        "--isolated",
+        action="store_true",
+        help="isolate Claude workers from user MCPs, auto-memory, and ~/.claude/CLAUDE.md (or set SHIFTS_ISOLATED=1)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="print what would run; create, lock, and fetch nothing")
     return parser
 
@@ -73,6 +79,8 @@ def describe(settings: Settings) -> str:
         f"tracker:   {_TRACKER_DESCRIPTIONS[settings.tracker]}",
         f"limit:     {settings.limit} at once, {settings.max} built in total",
     ]
+    if settings.isolated:
+        lines.append("isolated:  yes (project settings only; user MCPs and CLAUDE.md excluded)")
     for name, cwd in (
         ("classify", run_dir / "base"),
         ("build", run_dir / "<n>-<slug>"),
@@ -89,8 +97,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         checkout = nightshift_git.main_checkout(args.repo)
         state_dir = nightshift_git.state_dir_for(checkout)
+        isolated = is_isolated(args.isolated)
+        if isolated and args.runtime != "claude":
+            raise ShiftsError("--isolated is currently supported for --runtime claude only")
         settings = Settings(
-            checkout, state_dir, args.limit, args.max, args.base, args.model, args.runtime, args.tracker
+            checkout, state_dir, args.limit, args.max, args.base, args.model, args.runtime, args.tracker, isolated
         )
         if not args.dry_run:
             return nightshift_runner.execute(settings)

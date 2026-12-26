@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from shifts_lib import ShiftsError, proc
+from shifts_lib.claude_iso import claude_isolation_args
 from shifts_lib.fetch import FETCH, fetch_agent, fetch_skill
 from shifts_lib.nightshift_git import common_dir
 from shifts_lib.nightshift_model import Settings
@@ -82,8 +83,11 @@ def no_push_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:
 def command(settings: Settings, job: Job, prompt: str) -> list[str]:
     model = ["--model", settings.model] if settings.model else []
     if settings.runtime == "claude":
+        iso = claude_isolation_args(persist_session=False) if settings.isolated else []
         # --add-dir takes several values, so a flag has to follow it.
-        return ["claude", "--permission-mode", "auto", "--add-dir", str(job.folder), *model, "-p", prompt]
+        return ["claude", "--permission-mode", "auto", *iso, "--add-dir", str(job.folder), *model, "-p", prompt]
+    if settings.isolated:
+        raise ShiftsError("--isolated is currently supported for --runtime claude only")
     # Codex's sandbox has no network by default, and a commit in a worktree writes
     # to the main checkout's git directory. Read-only jobs commit nothing.
     sandbox = [
