@@ -1,101 +1,95 @@
 # Dayshift: plan
 
-Turn an idea into a settled contract, together with the user. They own the
-decisions. Your job is to find every decision the code forces, put it in front of
-them clearly, and write down what they chose. Do not write implementation code.
+Turn an idea into a settled plan in `docs/plans/`, grounded in the repo's
+living specs and code. The user owns the decisions; your job is to find every
+choice the code and specs force, put them clearly in front of the user, and
+record what they chose. Do not write implementation code.
 
 ## 1. Read first
 
-Read the code the idea touches before you ask anything. A question the code can
-answer is not a question for the user.
+Read before asking anything — a question the specs or code can answer is not a
+question for the user:
 
-When the surface is wide, split it by area and send one read-only `reader` per
-area, in parallel, each with one specific question. Get the instructions from
-`shifts-fetch agent reader`, or use the registered `reader` subagent. When you
-cannot spawn agents, read the areas yourself, one at a time.
+- `docs/specs/SPEC.md` and the touched area specs (`docs/specs/<area>.md`)
+- `docs/todo/` for overlapping bug reports or untested statements in those areas
+- The implementation and tests that own the behavior, callers, and invariants
 
-Look for the component that owns the behavior, every caller, the invariants that
-must survive, how it is tested, and what already does part of the job.
+When the surface is wide, dispatch parallel read-only `reader` subagents (one
+per area, each with a specific question). Get instructions from
+`shifts-fetch agent reader`, or use the registered `reader` subagent. When
+subagents are unavailable, read each area yourself, one at a time.
 
 ## 2. Surface the real choices
 
-A real choice is one where the options lead to different behavior, different
-compatibility, or a different cost to undo. Look for them in:
+A real choice changes caller-visible behavior, compatibility, or cost to undo.
+Check for choices in:
 
-- behavior on empty, invalid, duplicate, or concurrent input
-- what existing callers and stored data see afterwards
-- failure: retry, surface, or degrade
-- what is deliberately out of scope
-- how anyone will know it works
+- Empty, invalid, duplicate, or concurrent input
+- Existing callers, persisted data, and spec statements affected
+- Failure modes: retry, surface, or degrade
+- Scope boundaries and how each behavior will be tested
 
-For each one give the options, what each costs, and your recommendation with a
-reason taken from the code. Ask related choices together. Settle ordinary
-details yourself and list them under **Assumptions**, where the user can object.
+For each choice give the options, what each costs, and your recommendation
+backed by evidence from the code or specs. Ask related choices together. Settle
+ordinary details yourself and note them as assumptions so the user can object.
 
-If the idea has a flaw, say so and show why. If a smaller change would do the
-job, offer it.
+If the idea contradicts an existing spec or has a flaw, point it out with
+evidence. If a smaller change solves the real problem, offer it.
 
-## 3. Iterate
+### Bug ownership
 
-Keep a visible **Open questions** list. After each answer, strike what it
-settles and add what it raises. An answer that contradicts the code goes back to
-the user with the evidence.
+- **Scope owns its own bugs.** A bug inside the behavior this plan changes is
+  fixed as part of this plan — do not defer it.
+- **Out-of-scope bugs go to `docs/todo/`.** If reading uncovers a real bug
+  outside this plan's scope, record it in `docs/todo/<area>-<slug>.md` using
+  `shifts-fetch template todo.md` (with `What was intended: Undecided` if a
+  person needs to decide) rather than expanding scope or forgetting it.
 
-Do not close a question by guessing or by going quiet about it. If the user
-defers one, move it out of scope or keep the plan open. "You decide" is an
-answer: take your recommendation and record it.
+## 3. Draft section by section
 
-The plan is settled when **Open questions** is empty and the user has approved
-it. Nothing else settles it.
+Draft the plan interactively with the user, section by section, matching
+`shifts-fetch template plan.md`:
 
-## 4. Write the contract
+- **Frontmatter:** `title`, `specs: [...]` (touched area spec paths, or `[]`
+  when `change: none`), `change: breaking|feature|fix|none`. Add
+  `spec-first: true` ONLY if the user explicitly asks to land specs before code.
+- **Why:** what changes for whom and why.
+- **Spec changes:** exact statements to add, change, or remove in each listed
+  area spec, or `None.`.
+- **Approach:** key design choices, touched components, risk level (normal, or
+  high with reason: concurrency, persistence, auth, security, or paths named in
+  `REVIEW.md`), and any `docs/todo/` files this change will delete or trim.
+- **Test plan:** tests proving each new or changed behavior and error path,
+  plus the verifier in `AGENTS.md`.
+- **Open questions:** visible list of every unresolved choice.
 
-Keep it to about a page. It has to stand alone, because whoever builds it will
-not have seen this conversation.
+After each answer, strike settled questions and add any new ones it raises.
+Never close a question by guessing or going quiet. If the user defers a
+question, move it out of scope or keep the plan open. "You decide" means take
+your recommendation and record it.
 
-```markdown
-# <Title>
+The plan is settled only when **Open questions** is `None.` and the user has
+approved it.
 
-**Goal:** what changes for whom, in one or two sentences.
+If the work is too large for one reviewable change, split it into ordered plans
+that each land cleanly on their own.
 
-## Behavior
-1. Numbered, testable statements, including the error cases.
+## 4. Write and hand off
 
-## Scope
-- In: components and files expected to change
-- Out: what is deliberately left alone
+Fetch `shifts-fetch template plan.md`, remove all HTML comments, and write the
+settled plan to `docs/plans/YYYY-MM-DD-<slug>.md` (keep it concise — about a
+page — and standalone, because the builder and reviewer will not have seen this
+conversation).
 
-## Decisions
-- <choice>: <what was chosen>, because <why>
+If the repo does not use `docs/plans/` yet, ask whether to write
+`docs/plans/YYYY-MM-DD-<slug>.md`, post the plan to a GitHub issue, or keep it
+in the conversation (recommending a file or issue whenever build or review runs
+in another session).
 
-## Assumptions
-- <detail settled without asking>
+Name the next step:
 
-## Done when
-- The check or test that proves each behavior
-- The verifier command in `AGENTS.md` exits 0
+- `/dayshift:build` to execute the plan now
+- `nightshift` (via `docs/todo/` or a `nightshift`-labeled GitHub issue) for
+  unattended execution
 
-## Risk
-Normal, or high: concurrency, persistence, auth, or security. Say why.
-
-## Open questions
-None.
-```
-
-If the work is too big for one reviewable change, split it into contracts that
-each land on their own, and give the order.
-
-## 5. Hand off
-
-Show the contract and ask where it should live: a file in the repo, a GitHub
-issue, or this conversation. Recommend one of the first two when the build or the
-review will happen in another session, because neither can see this one. Write it
-there word for word, not as a summary. A contract that stays in the conversation
-is recorded by `/dayshift:build` in its commit message.
-
-Then name the next step:
-
-- `/dayshift:build` to execute it now
-- the `nightshift` label on its issue, to execute it overnight
-
-A plan with an open question is ready for neither.
+A plan with any open question is ready for neither.

@@ -1,77 +1,150 @@
 # Dayshift: init
 
-Give this repo a small harness: a recorded verifier, a short `AGENTS.md`, and a
-review standard. Aim to finish in about a minute with one question asked.
+Give this repo its harness and living specs: a recorded verifier, `AGENTS.md`,
+`CLAUDE.md`, `REVIEW.md`, and `docs/specs/` (`SPEC.md` + area specs) backed by
+`docs/plans/` and `docs/todo/`.
 
-## 1. Discover
+## 1. Discover and baseline the verifier
 
-Look at what exists before you propose anything:
+Look at what already exists before proposing anything:
 
+- `docs/specs/SPEC.md`, `docs/specs/`, `docs/plans/`, `docs/todo/`
 - `AGENTS.md`, `CLAUDE.md`, `REVIEW.md`, and other agent instruction files
-- Manifests and task runners: `package.json`, `Cargo.toml`, `pyproject.toml`,
-  `go.mod`, `Package.swift`, `Makefile`, `justfile`
-- CI config, which is the best evidence of what the project really enforces
-- Formatter, linter, and typechecker config
+- Manifests, task runners, CI config, and formatter/linter/typechecker config
 
-Work out the exact command for each of format, lint, typecheck, build, and test.
-Use the check-only form of a formatter. Prefer the command CI runs. Never invent
-one: leave out a check the repo does not have.
+Work out the exact command for each of format (check-only), lint, typecheck,
+build, and test. Prefer what CI runs. Leave out any check the repo does not
+have, and join what exists into **one single-line shell command** with `&&`
+(cheapest first, no `;`, no pipe hiding failures). Every agent and `nightshift`
+runs this line verbatim from the repo root.
 
-Then join them into **one shell command** that runs from the repo root and exits 0
-only when every check passes. That is the verifier. If the repo already has a
-single command that covers them all (`make check`, `npm run verify`), use it.
-Otherwise join the commands with `&&`, cheapest first. Keep it to one line. Never
-use `;` or a pipe that hides a failure. Every agent, and `nightshift`, runs this
-line exactly as written, so it must not need explaining.
+Run each check once and then the joined command to record the real baseline. Do
+not install tools or fix failures.
 
-## 2. Baseline
+- **Something fails:** keep it in the command, name the failure in `Baseline:`,
+  and note that `nightshift` waits for a green baseline.
+- **No tests yet:** do not block. Join any other checks that exist, and suggest
+  adding a test runner as the first `/dayshift:build` task.
+- **No checks at all:** note it, suggest the smallest useful check, and leave
+  the `## Verifier` section out of `AGENTS.md`.
 
-Run each check once and note its real result, then run the joined command and
-confirm that it passes or fails to match. Give slow commands a time limit. Do not
-install tools or fix failures.
+## 2. Choose the path
 
-- **Something fails:** keep it in the command, name it in the `Baseline:` line,
-  and keep going. Knowing that the baseline is red is the point. Say that
-  `nightshift` will not start until it is green.
-- **There are no tests:** do not stop. Join the checks that do exist, and
-  suggest adding a test runner as the first `/dayshift:build` task.
-- **There are no checks at all:** say so, suggest the smallest useful one, and
-  leave the Verifier section out.
+Pick one of the three paths below based on what the repo contains.
 
-## 3. Confirm once
+### Path A: Already initialized (`docs/specs/SPEC.md` exists)
 
-Show the user, in one message:
+Tell the user specs are already initialized. Do not overwrite or regenerate
+existing specs. Offer only to refresh `AGENTS.md`, `## Verifier`, `CLAUDE.md`,
+or `REVIEW.md` if they ask, then stop.
 
-- the verifier command, and the baseline result of each check in it
-- each file you will create or change; for an existing file, show the exact
-  addition
-- anything you could not determine
+### Path B: Greenfield repo (empty or minimal starter with no substantial areas)
 
-Ask a single question: write these files? Fold their corrections in, and do not
-ask again unless they change the plan.
+Take the fast interactive path (a couple of minutes):
 
-## 4. Write
+1. Ask the user what this repo will do, what is out of scope, and the initial
+   caller-visible area(s) they want to start with.
+2. Fetch templates and draft `docs/specs/SPEC.md`, any initial
+   `docs/specs/<area>.md`, `AGENTS.md`, `CLAUDE.md`, and `REVIEW.md`.
+3. Confirm once with the user, write the files cleanly (merging rather than
+   clobbering any existing file), and skip to Step 4.
 
-Start from the templates:
+### Path C: Existing codebase without `docs/specs/SPEC.md`
+
+Walk the repo layout, entry points, public APIs, tests, and git history (focus
+on design reasons, reversals, and recurring bugs — skip routine churn).
+
+#### Checkpoint 1: Area map
+
+Propose:
+
+- Repo `Summary` and `Out of scope` for `docs/specs/SPEC.md`
+- The list of caller-visible areas (`docs/specs/<area>.md`) with a one-line
+  responsibility for each
+
+Wait for the user's agreement before drafting any area specs.
+
+#### Parallel per-area spec generation
+
+Once the area map is agreed, dispatch one read-only `reader` subagent per area
+in parallel (batched if there are many areas). Get its instructions from
+`shifts-fetch agent reader`, or use the registered `reader` subagent. When
+subagents are unavailable, read the areas yourself one at a time.
+
+Each `reader` reads its area's code and tests in full and returns:
+
+- A draft of `docs/specs/<area>.md` (present tense, caller-visible behavior and
+  public API only — no internal file layout, dates, or frontmatter; one
+  assertable statement per bullet)
+- Untested spec statements (exact statements with no test proving them)
+- Suspected bugs where code disagrees with tests, docs, commits, or obvious
+  intent — with file:line evidence, a lean (`bug`, `intended`, or `unsure`),
+  and whether callers could depend on the current behavior (`Yes`, `No`, or
+  `Unknown`)
+
+#### Checkpoint 2: Suspected bugs
+
+**Code is evidence, not truth.** Group all suspected bugs across areas and
+present each with its evidence, your lean (`bug` / `intended` / `unsure`), and
+caller-compatibility impact. Wait for the user's call on each:
+
+- **Confirmed bug:** leave it OUT of `docs/specs/<area>.md` and write
+  `docs/todo/<area>-<slug>.md` with the intended behavior.
+- **Intended behavior:** include it in `docs/specs/<area>.md`.
+- **Undecided:** leave it OUT of `docs/specs/<area>.md` and write
+  `docs/todo/<area>-<slug>.md` with `What was intended: Undecided`.
+
+Write `docs/todo/<area>-untested.md` for each area that has untested spec
+statements, quoting each statement verbatim as `- "<statement>"`.
+
+#### Cross-check the whole set
+
+Before Checkpoint 3, verify every invariant across the files you drafted:
+
+- Every area in `docs/specs/SPEC.md` links to its existing `docs/specs/<area>.md`
+  (or says `No spec yet.`), with no orphan area specs.
+- No duplicate behavior stated in two different area specs.
+- No area spec describes a behavior recorded as a bug or undecided in `docs/todo/`.
+- Every item in `docs/todo/<area>-untested.md` matches a bullet in
+  `docs/specs/<area>.md` verbatim.
+
+#### Checkpoint 3: Adoption plan, `REVIEW.md` rules, and harness files
+
+Ask the user to confirm:
+
+1. The `Why` for `docs/plans/YYYY-MM-DD-adopt-shifts.md` (`change: none`,
+   recording the adoption of specs and harness).
+2. Candidate repo-specific rules for `REVIEW.md` drawn from git history and
+   past regressions (keep only rules they confirm).
+3. The verifier command, baseline result, and exact additions to `AGENTS.md`,
+   `CLAUDE.md`, and `REVIEW.md`.
+
+## 3. Write from templates
+
+Fetch the canonical templates and delete every HTML comment as you fill them in:
 
 ```sh
 shifts-fetch template AGENTS.md
 shifts-fetch template CLAUDE.md
 shifts-fetch template REVIEW.md
+shifts-fetch template SPEC.md
+shifts-fetch template area-spec.md
+shifts-fetch template plan.md
+shifts-fetch template todo.md
+shifts-fetch template untested.md
 ```
 
-- Fill `AGENTS.md` with facts from this repo. Delete a section you have nothing
-  true to say in, and leave no placeholder or template comment behind. Keep the
-  `## Verifier` heading and its one `sh` block: tools read the command from there.
-- `CLAUDE.md` is only the line `@AGENTS.md`, so there is one source of truth.
-- In `REVIEW.md`, list the high-risk paths you actually found, or delete that
-  list.
+Rules when writing:
 
-Never overwrite an existing file. Merge into it, keep the user's words, and add
-only what is missing. If `CLAUDE.md` already holds instructions, leave them and
-add the import line.
+- Keep `## Verifier` and its single `sh` block in `AGENTS.md` (unless the repo
+  has no checks at all). Remove empty sections and leave no placeholders.
+- `CLAUDE.md` is `@AGENTS.md`. If `CLAUDE.md` already has user instructions,
+  keep them and add `@AGENTS.md`.
+- Never overwrite existing `AGENTS.md` or `REVIEW.md` instructions — merge
+  cleanly and preserve the user's words.
 
-## 5. Report
+## 4. Report
 
-List the files written, the verifier's baseline result, and the suggested
-next step. Do not commit unless the user asks.
+List the files written (specs, adoption plan, todos, harness files), the
+verifier command and real baseline result, and the suggested next step
+(`/dayshift:plan` or `/dayshift:build`). Do not commit unless the user asks.

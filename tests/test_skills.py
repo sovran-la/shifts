@@ -17,7 +17,16 @@ SKILLS = {
     "nightshift": ("nightshift", "nightshift"),
 }
 PLUGINS = sorted({plugin for plugin, _ in SKILLS.values()})
-TEMPLATES = ("AGENTS.md", "CLAUDE.md", "REVIEW.md")
+TEMPLATES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "REVIEW.md",
+    "SPEC.md",
+    "area-spec.md",
+    "plan.md",
+    "todo.md",
+    "untested.md",
+)
 
 
 def split_skill(path):
@@ -58,10 +67,59 @@ class Canonical(TempCase):
         self.assertEqual(self.fetch("template", "CLAUDE.md"), "@AGENTS.md\n")
 
     def test_the_verifier_is_one_command(self):
-        section = self.fetch("template", "AGENTS.md").split("## Verifier\n")[1].split("\n## ")[0]
+        agents = self.fetch("template", "AGENTS.md")
+        section = agents.split("## Verifier\n")[1].split("\n## ")[0]
         blocks = re.findall(r"```sh\n(.*?)```", section, re.S)
         self.assertEqual([block.count("\n") for block in blocks], [1])
         self.assertNotIn("|", section)
+        for path in ("docs/specs/", "docs/plans/", "docs/todo/"):
+            self.assertIn(path, agents)
+
+    def test_spec_plan_and_todo_templates_have_required_structure(self):
+        spec = self.fetch("template", "SPEC.md")
+        for heading in ("## Summary", "## Out of scope", "## Areas"):
+            self.assertIn(heading, spec)
+        self.assertIn("No spec yet.", spec)
+
+        area = self.fetch("template", "area-spec.md")
+        self.assertFalse(area.startswith("---"))
+        for heading in ("## Summary", "## Behavior", "## Errors and edge cases", "## Constraints", "## Out of scope"):
+            self.assertIn(heading, area)
+
+        plan = self.fetch("template", "plan.md")
+        for token in ("title:", "specs: []", "change:", "## Why", "## Spec changes", "## Approach", "## Test plan", "## Open questions"):
+            self.assertIn(token, plan)
+
+        todo = self.fetch("template", "todo.md")
+        for field in (
+            "Where",
+            "What the code does",
+            "What was intended",
+            "Evidence",
+            "Callers could depend on the current behavior",
+            "Spec statement left out",
+        ):
+            self.assertIn(field, todo)
+
+        untested = self.fetch("template", "untested.md")
+        self.assertRegex(untested, r'(?m)^- ".*"$')
+
+    def test_dayshift_skills_cover_specs_plans_and_todos(self):
+        init = self.fetch("skill", "init")
+        for token in ("Checkpoint 1", "Checkpoint 2", "Checkpoint 3", "docs/specs/SPEC.md", "adopt-shifts.md", "reader"):
+            self.assertIn(token, init)
+        plan = self.fetch("skill", "plan")
+        for token in ("docs/specs/SPEC.md", "docs/plans/", "docs/todo/", "spec-first: true", "Scope owns its own bugs"):
+            self.assertIn(token, plan)
+        build = self.fetch("skill", "build")
+        for token in ("--fast", "docs/plans/", "docs/specs/", "docs/todo/", "Plan commit", "Spec diff commit"):
+            self.assertIn(token, build)
+        review = self.fetch("skill", "review")
+        for token in ("docs/plans/", "docs/specs/", "docs/todo/", "REVIEW.md"):
+            self.assertIn(token, review)
+        for name in ("init", "plan", "build", "review"):
+            lines = (ROOT / "core/skills" / f"{name}.md").read_text(encoding="utf-8").splitlines()
+            self.assertLessEqual(len(lines), 250, f"{name}.md has {len(lines)} lines")
 
     def test_the_contract_a_build_records_is_where_a_review_looks(self):
         build, review = self.fetch("skill", "build"), self.fetch("skill", "review")

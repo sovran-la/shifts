@@ -22,12 +22,12 @@ COMPOSER = (
     "shifts_lib/frontmatter.py",
     "shifts_lib/resolve.py",
     "core/agents/*.md",
+    "core/templates/*.md",
 )
 # Plugin -> glob patterns of the files it carries, relative to the repo root.
 PLUGINS = {
     "dayshift": (
         *COMPOSER,
-        "core/templates/*.md",
         "core/skills/init.md",
         "core/skills/plan.md",
         "core/skills/build.md",

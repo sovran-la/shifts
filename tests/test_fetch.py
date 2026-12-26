@@ -49,8 +49,18 @@ class Fetch(TempCase):
 
     def test_template_is_printed_verbatim(self):
         self.make_repo()
-        self.write("kit/core/templates/AGENTS.md", "\n# T\n\n")
-        self.assertEqual(call(main, "template", "AGENTS.md"), (0, "\n# T\n\n", ""))
+        for name in ("AGENTS.md", "SPEC.md", "area-spec.md", "plan.md", "todo.md", "untested.md"):
+            with self.subTest(name=name):
+                self.write(f"kit/core/templates/{name}", f"\n# {name}\n\n")
+                self.assertEqual(call(main, "template", name), (0, f"\n# {name}\n\n", ""))
+
+    def test_unlisted_template_in_directory_is_refused(self):
+        self.make_repo()
+        self.write("kit/core/templates/AGENTS.md", "# A\n")
+        self.write("kit/core/templates/extra.md", "secret\n")
+        err = self.fails("template", "extra.md")
+        self.assertIn("unknown template `extra.md` - available: AGENTS.md", err)
+        self.assertNotIn("extra.md\n", err)
 
     def test_unsafe_names_are_refused(self):
         self.make_repo({"core-a": SEAT}, {"plan": "p"})

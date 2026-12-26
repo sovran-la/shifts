@@ -1,79 +1,100 @@
 # Dayshift: review
 
-Get a clean-context review of the current branch or a PR. Fast is the default.
-The review reports; it does not edit code.
+Get a clean-context review of the current branch or a PR against its plan,
+living specs, `docs/todo/`, and `REVIEW.md`. Fast is the default. Review
+reports findings; it does not edit code.
 
-The request may name a PR number, a branch, or a base, and may carry `--deep`.
+The request may name a PR number, branch, base, or plan path, and may carry
+`--deep`.
 
 ## 1. Pin down the change
 
-- **A PR:** use `gh pr view <n>` for its description, base, head, and linked
+- **A PR:** run `gh pr view <n>` for its description, base, head, and linked
   issue, then `git fetch` its head. Review commits; do not check the branch out
   over the user's work.
-- **A branch, or nothing named:** the current branch against its merge base with
-  the default branch.
+- **A branch, or nothing named:** review the current branch against its merge
+  base with the default branch.
 
-Resolve the base and head to full SHAs. If there is no diff, say so and stop. If
-there are uncommitted changes, say that they are not covered.
+Resolve base and head to full SHAs. If there is no diff, say so and stop. If
+there are uncommitted changes, note that they are not covered.
 
-Find the contract. Use the first of these that exists:
+## 2. Gather plan, specs, todo, and `REVIEW.md`
 
-1. what the user named in the request
-2. the `## Contract` section of the PR body
-3. the latest `Contract:` section in the commits under review, which
-   `/dayshift:build` writes: `git log --format=%B <base>..<head>`
-4. the issue that the PR or the commits link
+Find the plan or contract using the first source that exists:
 
-A recorded contract may be a path or an issue number. Read the file at the head
-commit (`git show <head>:<path>`), or the issue. Quote the contract to the
-reviewer in full, and say in the report where it came from. Do not rebuild one
-from the diff: that only proves the code does what it does. If there is none, the
-review covers correctness only, and the report says that.
+1. What the user named in the request
+2. A plan file added or modified in the diff (`docs/plans/*.md`) at `<head>`
+3. The `## Contract` section of the PR body
+4. The latest `Contract:` section in commit messages:
+   `git log --format=%B <base>..<head>`
+5. The issue linked by the PR or commits
 
-## 2. Pick the depth
+When a source names a file path, read it at `<head>` (`git show <head>:<path>`).
+Also read at `<head>` whenever present:
 
-Use `reviewer`, the fast seat, unless one of these holds. Then use
-`reviewer-deep`, and tell the user which one applied:
+- Touched area specs in `docs/specs/` (listed in the plan's `specs:`
+  frontmatter, changed in the diff, or owning the modified components) and
+  `docs/specs/SPEC.md`
+- Relevant `docs/todo/` files for the touched areas (to confirm resolved bug
+  todos were deleted and newly tested items were removed from `-untested.md`)
+- `REVIEW.md`
 
-- the request says `--deep`
-- a hunk touches concurrency: threads, locks, async ordering, shared state
-- a hunk touches persistence: schemas, migrations, transactions, file formats,
+Quote the plan/contract and touched specs to the reviewer in full, and note in
+the report where they came from. Never reconstruct a plan from the diff. If no
+plan or contract exists, say so and review for correctness and spec alignment.
+
+## 3. Pick the depth
+
+Use `reviewer` (`shifts-fetch agent reviewer`) unless any of these apply, in
+which case use `reviewer-deep` (`shifts-fetch agent reviewer-deep`) and tell
+the user which triggered it:
+
+- The request specifies `--deep`
+- A hunk touches concurrency: threads, locks, async ordering, shared state
+- A hunk touches persistence: schemas, migrations, transactions, file formats,
   caches that outlive the process
-- a hunk touches auth or security: permissions, sessions, secrets, crypto,
+- A hunk touches auth or security: permissions, sessions, secrets, crypto,
   untrusted input reaching a sensitive sink
 - `REVIEW.md` lists the path as high risk
 
 Judge by what the hunk does, not by its file name.
 
-## 3. Run the verifier
+## 4. Run the verifier
 
-Run the verifier command in `AGENTS.md`, exactly as written, against the head
-commit. Use a temporary worktree
-if the head is not what is checked out, and remove it afterwards. For a PR whose
-CI has finished on that exact SHA, its results will do. For a PR from someone
-you do not trust, use CI: its test suite is code that would run on this machine.
+Run the verifier command in `AGENTS.md` verbatim against `<head>`. Use a
+temporary worktree when `<head>` is not checked out, and remove it afterwards.
+For a PR whose CI finished on that exact SHA, CI output suffices; for an
+untrusted PR, rely on CI rather than running untrusted test code locally.
 
-If a check fails, report that first. Go on to the review only if the user wants
-it on a red build.
+If the verifier fails, report that first and proceed to review only if the user
+asks for a review on a red build.
 
-## 4. Review with clean context
+## 5. Review with clean context
 
-Dispatch one reviewer with only the contract, the base and head SHAs, and the
-verifier output. Get its instructions from `shifts-fetch agent <seat>`, or use
-the registered subagent with that name. Pass on no opinion of the code and no
-history from this conversation.
+Dispatch one reviewer (`shifts-fetch agent reviewer` or
+`shifts-fetch agent reviewer-deep`, or the registered subagent) with ONLY:
 
-If you cannot spawn an agent, it depends on what this session has done:
+- The plan/contract, touched area specs, relevant `docs/todo/` files, and
+  `REVIEW.md`
+- The base and head SHAs
+- The verifier output
 
-- It wrote none of the change: follow the reviewer seat yourself.
-- It wrote any of it: say that you cannot give a clean review here, and ask the
-  user to run this in a fresh session. Never review your own work silently.
+Pass no opinion of the code and no conversation history. Ensure the reviewer
+checks that code matches its plan and specs, caller-visible behavior changes
+updated `docs/specs/`, and resolved `docs/todo/` items were cleaned up.
 
-## 5. Report
+If subagents are unavailable:
 
-Give the reviewer's block as it came back: verdict, Blocking findings, Minors.
-Before you pass on a Blocking finding, open the file and line it cites. If the
-code plainly contradicts it, keep the finding and add what you saw.
+- If this session wrote none of the change: follow the reviewer seat yourself.
+- If this session wrote any of it: say you cannot give a clean review here and
+  ask the user to run `/dayshift:review` in a fresh session.
 
-Do not write a report file unless the user asks. Do not post to the PR unless
-the user asks. Offer to fix Blocking findings with `/dayshift:build`.
+## 6. Report
+
+Return the reviewer's block as it came back (verdict, Blocking findings,
+Minors). Before passing on any Blocking finding, open the cited file and line;
+if the code plainly contradicts the finding, keep the finding and add what you
+saw.
+
+Do not write a report file or post to the PR unless the user asks. Offer to fix
+Blocking findings with `/dayshift:build`.

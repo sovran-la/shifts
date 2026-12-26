@@ -50,6 +50,13 @@ class Seats(unittest.TestCase):
         self.assertIn("Where this pass extends the fast pass", deep)
         self.assertIn("`$probe` worktree", deep)
 
+    def test_builder_and_reviewer_reference_living_specs_and_todos(self):
+        builder = self.store.resolve("core-builder").body
+        reviewer = self.store.resolve("core-reviewer").body
+        for text in (builder, reviewer):
+            for marker in ("docs/plans/", "docs/specs/", "docs/todo/"):
+                self.assertIn(marker, text)
+
 
 if __name__ == "__main__":
     unittest.main()

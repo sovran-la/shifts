@@ -47,7 +47,7 @@ emit_dir=$(mktemp -d)
 trap 'rm -rf "$emit_dir"' EXIT HUP INT TERM
 "$root/bin/shifts-fetch" --emit claude --out "$emit_dir" >/dev/null ||
     problem "claude subagents do not emit"
-for name in AGENTS.md CLAUDE.md REVIEW.md; do
+for name in AGENTS.md CLAUDE.md REVIEW.md SPEC.md area-spec.md plan.md todo.md untested.md; do
     "$root/bin/shifts-fetch" template "$name" >/dev/null || problem "template $name does not fetch"
 done
 "$root/scripts/sync_plugins.py" --check || problem "the plugins' copies are out of date"

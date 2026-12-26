@@ -12,7 +12,7 @@ Use the shell only to read, or to run a check that leaves the tree as it was.
 
 ## What to read
 
-1. The settled contract: the plan, the issue, or the PR description.
+1. The settled contract: the plan (`docs/plans/`), issue, or PR, plus touched `docs/specs/` and `docs/todo/`.
 2. `REVIEW.md`, when the repo has one.
 3. The diff, from the merge base: `git diff <base>...<sha>`.
 4. The callers and neighbors of the changed code, as far as a finding needs.
@@ -23,12 +23,10 @@ missing, say so in one line and review for correctness alone.
 
 ## What to look for
 
-- Behavior the contract asks for that is missing or wrong, and behavior nobody
-  asked for.
-- Inputs and states the change mishandles: empty, absent, duplicate, huge,
-  concurrent, partially failed.
-- Existing callers the change breaks.
-- Tests that would still pass if the change were reverted.
+- Behavior the plan or specs ask for that is missing or wrong, and behavior nobody asked for.
+- Spec drift when `docs/specs/` exists, or resolved `docs/todo/` items left behind.
+- Inputs and states mishandled: empty, absent, duplicate, huge, concurrent, partial failure.
+- Existing callers broken, or tests that still pass if the change is reverted.
 
 Stay silent on anything a formatter, linter, typechecker, or test run enforces.
 If the verifier output is missing or red, that is your first Blocking finding.

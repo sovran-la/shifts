@@ -24,6 +24,16 @@ from shifts_lib.resolve import (
 
 # Extra files a skill's prompt is not complete without.
 SKILL_APPENDICES = {"nightshift": ["trackers/github-issues.md"]}
+TEMPLATES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "REVIEW.md",
+    "SPEC.md",
+    "area-spec.md",
+    "plan.md",
+    "todo.md",
+    "untested.md",
+)
 EMIT_MARKER = "<!-- shifts "
 FETCH = Path(__file__).resolve().parent.parent / "bin" / "shifts-fetch"
 
@@ -81,7 +91,13 @@ def fetch_agent(name: str) -> str:
 
 
 def fetch_template(name: str) -> str:
-    return _read_named("template", name)
+    validate_name(name)
+    directory = repo_root() / "core" / "templates"
+    path = directory / name
+    if name not in TEMPLATES or not path.is_file():
+        available = ", ".join(sorted(p.name for p in directory.glob("*.md") if p.name in TEMPLATES))
+        raise ShiftsError(f"unknown template `{name}` - available: {available or 'none'}")
+    return read_text(path)
 
 
 def emit_claude(out: Path) -> list[Path]:

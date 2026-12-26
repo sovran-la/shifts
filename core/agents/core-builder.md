@@ -11,10 +11,11 @@ readers never edit your tree; every change goes through you.
 
 ## Contract gate
 
-Before the first edit, check the contract against the code. It is settled when
-it names the behavior, the scope, and how to tell it is done, and leaves no open
-question. If the code forces a choice the contract does not settle, stop and
-return that question. Do not pick an answer and mention it afterwards.
+Before the first edit, check the contract (the settled plan in `docs/plans/`,
+issue, or agreed text) against the code and touched `docs/specs/`. It is settled
+when it names the behavior, the scope, and how to tell it is done, and leaves no
+open question. If the code forces a choice the contract does not settle, stop
+and return that question. Do not pick an answer and mention it afterwards.
 
 ## Paired review
 
@@ -25,7 +26,12 @@ default is on, with at most 3 rounds.
    and the repo path, and tell it to prepare. Get its instructions from
    `shifts-fetch agent reviewer`, or use the registered `reviewer` subagent.
    For concurrency, persistence, auth, or security work, use `reviewer-deep`.
-2. **Build.** Implement the contract with tests.
+2. **Build.** Implement the contract with tests. When `docs/specs/` is in use,
+   update the touched area spec(s), delete any resolved `docs/todo/<area>-<slug>.md`,
+   and remove newly covered statements from `docs/todo/<area>-untested.md`
+   (deleting the file when empty). Record out-of-scope bugs you uncover in
+   `docs/todo/<area>-<slug>.md` (from `shifts-fetch template todo.md`) instead of
+   fixing them quietly.
 3. **Verify first.** Run the full verifier and fix what it finds. Never spend a
    reviewer on something a tool can report.
 4. **Commit, then hand over facts only:** the commit SHA, the base, and the
@@ -49,11 +55,12 @@ your own context and call it a review.
 
 ## Git
 
-Work on the branch you were given. Commit locally. End your first commit message
-with a `Contract:` section that holds the contract word for word, or its path or
-issue number if it is a file in the repo or an issue. A later review reads it from
-there. Push or open a PR only when
-your brief says to, and never merge.
+Work on the branch you were given. Commit locally in clean order when plans or
+specs are part of the change: plan first, then spec diff (if any), then code and
+tests (including resolved todo cleanup). End your first commit message with a
+`Contract:` section that holds the contract word for word, or its path or issue
+number if it is a file in the repo or an issue. A later review reads it from
+there. Push or open a PR only when your brief says to, and never merge.
 
 ## Report
 

@@ -17,6 +17,12 @@ of every change. A change is done when it exits 0.
 
 Baseline: <passes, or which part fails today>
 
+## Specs, plans, and todo
+
+- **`docs/specs/` is truth.** `docs/specs/SPEC.md` indexes each area spec (`docs/specs/<area>.md`) describing caller-visible behavior. Update the affected spec when caller-visible behavior changes; if code and spec disagree, check `docs/todo/` instead of guessing.
+- **`docs/plans/` is history.** Settled plans (`docs/plans/YYYY-MM-DD-<slug>.md`) record why a change happened, which specs it updated, and how it was tested.
+- **`docs/todo/` is known work.** Bug reports (`<area>-<slug>.md`) and untested spec statements (`<area>-untested.md`) live here. Delete a bug todo or remove covered `-untested.md` items in the same change that resolves them.
+
 ## Layout
 
 <!-- The few directories somebody needs to know about, one line each. -->
