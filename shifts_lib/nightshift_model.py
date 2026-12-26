@@ -1,18 +1,22 @@
-"""What a nightshift run works on: its settings, its issues, and how they batch."""
+"""What a nightshift run works on: its settings, its units, and how they batch."""
 
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Where an issue ended up. The report has one section for each.
+# Where a unit ended up. The report has one section for each.
 QUEUED = "queued"
 SKIPPED = "skipped"
 DECISION = "needs-decision"
 FAILED = "failed"
 DRAFT = "draft"
 READY = "ready"
+
+TRACKERS = ("auto", "issues", "todo")
+NO_AREA_SPEC = "no-area-spec"
 
 
 @dataclass(frozen=True)
@@ -24,11 +28,12 @@ class Settings:
     base: str | None = None
     model: str | None = None
     runtime: str = "claude"
+    tracker: str = "auto"
 
 
 @dataclass
 class Unit:
-    """One issue and everything the report says about it."""
+    """One issue or todo item and everything the report says about it."""
 
     number: int
     title: str
@@ -43,18 +48,47 @@ class Unit:
     review: str = "not run"
     ci: str = "not run"
     notes: list[str] = field(default_factory=list)
+    kind: str = "issue"
+    todo_path: str = ""
+    todo_slug: str = ""
+    spec_path: str = ""
+    statements: list[str] = field(default_factory=list)
+    raw_body: str = ""
+    decision_reason: str = ""
+
+    @property
+    def is_todo(self) -> bool:
+        return self.kind != "issue"
+
+    @property
+    def display_id(self) -> str:
+        return self.todo_path if self.is_todo else f"#{self.number}"
 
     def finish(self, status: str, detail: str) -> None:
         self.status, self.detail = status, detail
 
 
-def normalize_area(area: str, root: Path) -> str:
-    """The deepest part of `area` that exists in the repo, or `.` for all of it.
+def normalize_area(area: str, root: Path, spec_areas: Iterable[str] = ()) -> str:
+    """Canonical spec area if known, else the deepest existing path in `root`, else `.`.
 
-    Two workers name areas separately, so only real paths can be compared.
-    Falling back to a parent makes an area larger, which is the safe direction.
+    Two workers name areas separately, so only real spec areas or real paths can
+    be compared. Falling back to a parent or `.` makes an area larger, which is
+    the safe direction.
     """
-    path = posixpath.normpath(area.strip().replace("\\", "/"))
+    raw = area.strip()
+    if raw == NO_AREA_SPEC:
+        return NO_AREA_SPEC
+    known = set(spec_areas)
+    if known:
+        if raw in known:
+            return raw
+        cleaned = raw.replace("\\", "/").removeprefix("./")
+        if cleaned.startswith("docs/specs/"):
+            stem = cleaned[len("docs/specs/") :].removesuffix(".md")
+            if stem in known:
+                return stem
+
+    path = posixpath.normpath(raw.replace("\\", "/"))
     if path.startswith(("/", "..")):
         return "."
     while path != "." and not (root / path).exists():
@@ -63,7 +97,9 @@ def normalize_area(area: str, root: Path) -> str:
 
 
 def overlaps(one: str, other: str) -> bool:
-    return "." in (one, other) or f"{one}/".startswith(f"{other}/") or f"{other}/".startswith(f"{one}/")
+    if one in (".", NO_AREA_SPEC) or other in (".", NO_AREA_SPEC):
+        return True
+    return f"{one}/".startswith(f"{other}/") or f"{other}/".startswith(f"{one}/")
 
 
 def batches(units: list[Unit], limit: int) -> list[list[Unit]]:

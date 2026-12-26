@@ -110,7 +110,7 @@ class GitHub:
     # --- pull requests
 
     def open_prs(self) -> list[dict]:
-        fields = "number,title,url,headRefName,isDraft,body,closingIssuesReferences"
+        fields = "number,title,url,headRefName,isDraft,body,closingIssuesReferences,files"
         return self.json("pr", "list", "--state", "open", "--limit", str(LIST_LIMIT), "--json", fields)
 
     def covering(self, prs: list[dict], number: int) -> dict | None:

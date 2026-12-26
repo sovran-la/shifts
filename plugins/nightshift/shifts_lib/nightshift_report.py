@@ -49,7 +49,8 @@ _LINES = {
 def _entry(unit: Unit) -> str:
     # An indented continuation keeps a long question inside its list item.
     detail = unit.detail.strip().replace("\n", "\n  ")
-    line = f"- #{unit.number} {unit.title} - " + _LINES[unit.status].format(unit=unit, detail=detail)
+    label = f"{unit.todo_path} ({unit.title})" if unit.is_todo else f"#{unit.number} {unit.title}"
+    line = f"- {label} - " + _LINES[unit.status].format(unit=unit, detail=detail)
     return "\n".join([line, *(f"  - {note}" for note in unit.notes)])
 
 

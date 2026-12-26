@@ -44,8 +44,10 @@ class Fetch(TempCase):
         self.make_repo(skills={"nightshift": "# Night\n"})
         self.assertIn("github-issues.md", self.fails("skill", "nightshift"))
         self.write("kit/trackers/github-issues.md", "# Tracker\n")
+        self.assertIn("todo-dir.md", self.fails("skill", "nightshift"))
+        self.write("kit/trackers/todo-dir.md", "# Todo Tracker\n")
         out = call(main, "skill", "nightshift")[1]
-        self.assertTrue(out.endswith("-->\n# Night\n\n# Tracker\n"), out)
+        self.assertTrue(out.endswith("-->\n# Night\n\n# Tracker\n\n# Todo Tracker\n"), out)
 
     def test_template_is_printed_verbatim(self):
         self.make_repo()

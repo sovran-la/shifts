@@ -8,10 +8,16 @@ import sys
 from pathlib import Path
 
 from shifts_lib import ShiftsError, __version__, nightshift_agent, nightshift_git, nightshift_runner
-from shifts_lib.nightshift_model import Settings
+from shifts_lib.nightshift_model import TRACKERS, Settings
 
 EXIT_FAILED = 1  # argparse uses 2 for bad flags
 EXIT_LOCKED = 3
+
+_TRACKER_DESCRIPTIONS = {
+    "auto": "auto (GitHub issues labeled `nightshift`, else docs/todo/*.md)",
+    "issues": "issues (GitHub issues labeled `nightshift`)",
+    "todo": "todo (docs/todo/*.md)",
+}
 
 
 def _positive(text: str) -> int:
@@ -30,14 +36,14 @@ def _word(text: str) -> str:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nightshift",
-        description="Work through a repo's GitHub issues labeled `nightshift`, unattended. "
-        "Opens PRs and never merges them.",
-        epilog="Exit codes: 0 the run finished, even if some issues did not; 1 it could not start or "
+        description="Work through a repo's GitHub issues labeled `nightshift` or `docs/todo/` items, "
+        "unattended. Opens PRs and never merges them.",
+        epilog="Exit codes: 0 the run finished, even if some items did not; 1 it could not start or "
         "stopped early; 2 bad flags; 3 another run is active.",
     )
     parser.add_argument("--version", action="version", version=f"shifts {__version__}")
-    parser.add_argument("--limit", type=_positive, default=3, metavar="N", help="issues worked on at once (default 3)")
-    parser.add_argument("--max", type=_positive, default=5, metavar="N", help="issues built in total (default 5)")
+    parser.add_argument("--limit", type=_positive, default=3, metavar="N", help="items worked on at once (default 3)")
+    parser.add_argument("--max", type=_positive, default=5, metavar="N", help="items built in total (default 5)")
     parser.add_argument("--base", type=_word, metavar="BRANCH", help="base branch (default: the repo's)")
     parser.add_argument("--model", type=_word, metavar="MODEL", help="model for the workers (default: the runtime's)")
     parser.add_argument(
@@ -45,6 +51,12 @@ def _parser() -> argparse.ArgumentParser:
         choices=nightshift_agent.RUNTIMES,
         default="claude",
         help="agent CLI for the workers (default claude; codex is experimental)",
+    )
+    parser.add_argument(
+        "--tracker",
+        choices=TRACKERS,
+        default="auto",
+        help="work queue: auto, issues, or todo (default auto)",
     )
     parser.add_argument("--repo", type=Path, default=Path("."), metavar="PATH", help="repo to work on (default: here)")
     parser.add_argument("--dry-run", action="store_true", help="print what would run; create, lock, and fetch nothing")
@@ -58,6 +70,7 @@ def describe(settings: Settings) -> str:
         f"checkout:  {settings.checkout}",
         f"state dir: {settings.state_dir}",
         f"base:      {settings.base or 'the default branch of the repo'}",
+        f"tracker:   {_TRACKER_DESCRIPTIONS[settings.tracker]}",
         f"limit:     {settings.limit} at once, {settings.max} built in total",
     ]
     for name, cwd in (("classify", run_dir / "base"), ("build", run_dir / "<n>-<slug>")):
@@ -72,7 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         checkout = nightshift_git.main_checkout(args.repo)
         state_dir = nightshift_git.state_dir_for(checkout)
-        settings = Settings(checkout, state_dir, args.limit, args.max, args.base, args.model, args.runtime)
+        settings = Settings(
+            checkout, state_dir, args.limit, args.max, args.base, args.model, args.runtime, args.tracker
+        )
         if not args.dry_run:
             return nightshift_runner.execute(settings)
         print(describe(settings))

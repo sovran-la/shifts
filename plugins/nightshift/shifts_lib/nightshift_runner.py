@@ -1,7 +1,7 @@
 """One nightshift run, from the lock to the report.
 
 Python owns everything with one right answer: the lock, worktrees, batches,
-labels, pushes, CI, and the report. Agents own judgment: whether an issue is
+labels, pushes, PRs, CI, and the report. Agents own judgment: whether an item is
 settled, and how to build and review it.
 """
 
@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from shifts_lib import ShiftsError, nightshift_ci, nightshift_git, nightshift_report, proc
+from shifts_lib import ShiftsError, nightshift_ci, nightshift_git, nightshift_report, nightshift_todo, proc
 from shifts_lib.nightshift_gh import LIST_LIMIT, GitHub
 from shifts_lib.nightshift_model import QUEUED, SKIPPED, Settings, Unit, batches
 from shifts_lib.nightshift_unit import Context, build, classify, guarded
@@ -103,13 +103,13 @@ class Run:
     # --- the work
 
     def work(self) -> None:
-        context, prs = self._preflight()
-        self._read_queue(context, prs)
+        context, prs, issues = self._preflight()
+        self._read_queue(context, prs, issues)
         chosen = self._classify(context)
         for batch in batches(chosen, self.settings.limit):
             self._parallel(build, context, batch)
 
-    def _preflight(self) -> tuple[Context, list[dict]]:
+    def _preflight(self) -> tuple[Context, list[dict], list[dict]]:
         checkout = self.settings.checkout
         github = GitHub(checkout)
         default = github.default_branch()
@@ -126,7 +126,11 @@ class Run:
             raise ShiftsError(f"{broken} on the base branch, before any change. Fix {base} first")
         self.notes.append(f"Verifier on the base: passed (`{verifier}`)")
 
-        github.ensure_labels()
+        spec_areas = nightshift_todo.discover_areas(self.base_tree)
+        if spec_areas:
+            self.notes.append(f"Spec areas: {', '.join(spec_areas)}")
+        tracker, issues = self._select_tracker(github)
+
         expect_ci = nightshift_ci.expected(github, self.base_tree, base_sha)
         prs = github.open_prs()
         if len(prs) >= LIST_LIMIT:
@@ -136,12 +140,50 @@ class Run:
                 state = "draft" if pr["isDraft"] else "ready"
                 self.notes.append(f"Still open from an earlier run ({state}): {pr['url']} {pr['title']}")
         context = Context(
-            self.settings, github, self.run_dir, self.run_id, base, base_sha, self.base_tree, verifier, expect_ci
+            self.settings,
+            github,
+            self.run_dir,
+            self.run_id,
+            base,
+            base_sha,
+            self.base_tree,
+            verifier,
+            expect_ci,
+            tuple(spec_areas),
+            tracker,
+            self.units,
         )
-        return context, prs
+        return context, prs, issues
 
-    def _read_queue(self, context: Context, prs: list[dict]) -> None:
-        for issue in context.github.queue():
+    def _select_tracker(self, github: GitHub) -> tuple[str, list[dict]]:
+        mode = self.settings.tracker
+        if mode == "todo":
+            self.notes.append("Tracker: todo (docs/todo/)")
+            return "todo", []
+        if mode == "issues":
+            github.ensure_labels()
+            self.notes.append("Tracker: issues (GitHub issues labeled `nightshift`)")
+            return "issues", github.queue()
+        issues = github.queue()
+        todo_files = nightshift_todo.list_todo_files(self.base_tree)
+        if issues:
+            github.ensure_labels()
+            self.notes.append(f"Tracker: issues (auto: {len(issues)} open `nightshift` issue(s))")
+            return "issues", issues
+        if todo_files:
+            self.notes.append(
+                f"Tracker: todo (auto: no open `nightshift` issues; {len(todo_files)} file(s) in docs/todo/)"
+            )
+            return "todo", []
+        github.ensure_labels()
+        self.notes.append("Tracker: issues (auto: no open `nightshift` issues and no docs/todo/*.md)")
+        return "issues", []
+
+    def _read_queue(self, context: Context, prs: list[dict], issues: list[dict]) -> None:
+        if context.tracker == "todo":
+            self.units.extend(nightshift_todo.load_queue(context.base_tree, context.spec_areas, prs))
+            return
+        for issue in issues:
             unit = Unit(issue["number"], issue["title"], issue["url"])
             covering = context.github.covering(prs, unit.number)
             if covering:
@@ -149,7 +191,7 @@ class Run:
             self.units.append(unit)
 
     def _classify(self, context: Context) -> list[Unit]:
-        """Classify oldest first, and stop once `max` issues can be built."""
+        """Classify oldest first, and stop once `max` items can be built."""
         waiting = [unit for unit in self.units if unit.status == QUEUED]
         chosen: list[Unit] = []
         while waiting and len(chosen) < self.settings.max:
@@ -203,7 +245,9 @@ class Run:
             except ShiftsError as error:
                 kept = str(error)
             if kept:
-                self.notes.append(f"Kept the worktree for #{unit.number}, {unit.worktree} on {unit.branch}: {kept}")
+                self.notes.append(
+                    f"Kept the worktree for {unit.display_id}, {unit.worktree} on {unit.branch}: {kept}"
+                )
 
     def _remove_base(self) -> None:
         nightshift_git.remove_worktree(self.settings.checkout, self.base_tree, force=True)

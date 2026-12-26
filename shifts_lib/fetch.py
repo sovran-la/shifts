@@ -23,7 +23,7 @@ from shifts_lib.resolve import (
 )
 
 # Extra files a skill's prompt is not complete without.
-SKILL_APPENDICES = {"nightshift": ["trackers/github-issues.md"]}
+SKILL_APPENDICES = {"nightshift": ["trackers/github-issues.md", "trackers/todo-dir.md"]}
 TEMPLATES = (
     "AGENTS.md",
     "CLAUDE.md",
