@@ -1,0 +1,15 @@
+{
+  "name": "nightshift",
+  "version": "0.1.0",
+  "description": "Unattended overnight runner for GitHub issues labeled nightshift. Opens PRs, never merges, and leaves a morning report.",
+  "author": {
+    "name": "sovran-la"
+  },
+  "homepage": "https://github.com/sovran-la/shifts",
+  "repository": "https://github.com/sovran-la/shifts",
+  "keywords": [
+    "automation",
+    "github-issues",
+    "workflow"
+  ]
+}

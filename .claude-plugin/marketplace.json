@@ -9,6 +9,11 @@
       "name": "dayshift",
       "source": "./plugins/dayshift",
       "description": "Interactive workflows where you own the decisions and agents execute settled contracts: init, plan, build, review."
+    },
+    {
+      "name": "nightshift",
+      "source": "./plugins/nightshift",
+      "description": "Unattended overnight runner for GitHub issues labeled nightshift. Opens PRs, never merges, and leaves a morning report."
     }
   ]
 }

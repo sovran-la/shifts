@@ -15,7 +15,24 @@
 
 ## Install
 
+You need `git`, Python 3.9 or newer, and an authenticated `gh` for PRs and issues.
+
+Every skill runs `shifts-fetch` to load its prompt, so start here on any runtime:
+
+```sh
+git clone https://github.com/sovran-la/shifts
+cd shifts
+./install.sh --global
+```
+
+This installs the portable skills into `~/.agents/skills/` and links
+`shifts-fetch` and `nightshift` into `~/.local/bin/`, which has to be on your
+`PATH`. Keep the clone: the links point into it, and `git pull` updates the prompts.
+
 ### Claude Code
+
+Add the plugins as well, for the `/dayshift:*` and `/nightshift:nightshift` commands:
+
 ```sh
 claude plugin marketplace add sovran-la/shifts
 claude plugin install dayshift@shifts
@@ -23,10 +40,48 @@ claude plugin install nightshift@shifts
 ```
 
 ### Portable (Antigravity, Codex, Cursor, raw CLI)
+
+The global install covers any agent that reads `~/.agents/skills/`. To commit the
+skills to one repo instead, run `./install.sh --repo /path/to/repo`. Whoever uses
+them still needs `shifts-fetch` on `PATH`.
+
+## Run a nightshift
+
+Label the issues you want built `nightshift`, then:
+
 ```sh
-git clone https://github.com/sovran-la/shifts
-cd shifts
-./install.sh --global   # or --repo /path/to/repo
+nightshift --dry-run              # print the exact command
+nightshift --limit 3 --max 5      # run it
 ```
+
+`nightshift --help` lists every flag. Worktrees, the lock, and `report.md` live in
+`<your-checkout>.nightshift/`, next to your checkout. If a run dies, the next one
+refuses to start until you delete `run.lock`. Your runtime's permissions have to
+allow `git push` and `gh pr ready`, or finished work stays in draft.
+
+## Customise the agents
+
+Point `SHIFTS_OVERLAY_DIR` at a directory of small files that extend a core seat:
+
+```markdown
+---
+extends: core-builder
+model: sonnet
+---
+Always update CHANGELOG.md.
+```
+
+Saved as `builder.md`, that replaces the `builder` seat everywhere. To register
+the seats as Claude Code subagents, run
+`shifts-fetch --emit claude --out ~/.claude/agents`.
+
+## Develop
+
+```sh
+python3 -m unittest discover -s tests
+./install.sh --check
+```
+
+Set `SHIFTS_REPO` to a checkout to try uncommitted prompt edits.
 
 See [docs/v1-spec.md](docs/v1-spec.md) for the v1 architecture and CLI contracts.

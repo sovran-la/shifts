@@ -14,6 +14,7 @@ SKILLS = {
     "plan": ("dayshift", "dayshift-plan"),
     "build": ("dayshift", "dayshift-build"),
     "review": ("dayshift", "dayshift-review"),
+    "nightshift": ("nightshift", "nightshift"),
 }
 PLUGINS = sorted({plugin for plugin, _ in SKILLS.values()})
 TEMPLATES = ("AGENTS.md", "CLAUDE.md", "REVIEW.md")
@@ -42,6 +43,12 @@ class Canonical(TempCase):
                 first, rest = self.fetch("skill", name).split("\n", 1)
                 self.assertEqual(first, f"<!-- shifts {__version__} core/skills/{name}.md -->")
                 self.assertTrue(rest.startswith("# "))
+
+    def test_nightshift_carries_its_tracker_rules(self):
+        out = self.fetch("skill", "nightshift")
+        self.assertLess(out.index("\n# Nightshift\n"), out.index("\n# Tracker: GitHub Issues\n"))
+        for rule in ("Never guess", "Never merge", "--remove-label nightshift --add-label needs-decision"):
+            self.assertIn(rule, out)
 
     def test_every_template_fetches_verbatim(self):
         self.assertEqual(sorted(p.name for p in (ROOT / "core/templates").iterdir()), sorted(TEMPLATES))
