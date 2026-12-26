@@ -109,7 +109,8 @@ keeping (or nothing).
 ```
 
 - `contract`: the behavior you built to, as short numbered statements that can be
-  tested. It goes in the PR and is passed to the independent reviewer.
+  tested. It goes in the PR. (The independent reviewer receives the approved
+  `issue.json` or `todo.json` directly, plus any committed `docs/plans/` file.)
 - `summary`: what changed and why, in a few sentences. It goes in the PR and in
   the morning report.
 

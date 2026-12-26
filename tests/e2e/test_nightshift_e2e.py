@@ -200,20 +200,20 @@ class NightshiftE2E(NightshiftE2ECase):
         self.run_nightshift("--limit", "2", repo=self.repo)
         self.assertFalse((self.state_dir / "run.lock").exists())
 
-        # Issue #1 still lands a ready PR; issue #2 is stuck with no PR and swapped to nightshift-stuck.
+        # Issue #1 still lands a ready PR; issue #2 stays retryable on first transient JobError.
         self.assertEqual(len(self.now["opened"]), 1)
         (pr,) = self.now["opened"].values()
         self.assertTrue(pr["ready"])
         self.assertEqual(pr["title"], "Healthy task")
         self.assertEqual(self.labels(1), ["nightshift-pr"])
-        self.assertEqual(self.labels(2), ["nightshift-stuck"])
+        self.assertEqual(self.labels(2), ["nightshift"])
 
         # All clean worktrees removed and report captures both outcomes.
         self.assertEqual(self.worktrees(), [])
         report = (self.state_dir / "report.md").read_text(encoding="utf-8")
         self.assertIn("#1 Healthy task", self.section(report, "Ready to merge"))
         self.assertIn("#2 Crashing task", self.section(report, "Stuck"))
-        self.assertIn("nightshift-stuck", self.section(report, "Stuck"))
+        self.assertIn("transient worker failure (1/2)", self.section(report, "Stuck"))
         self.assertIn("exited 42", self.section(report, "Stuck"))
 
     def test_ci_pending_then_fix_retry_and_persistent_red(self) -> None:

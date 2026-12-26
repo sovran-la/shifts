@@ -73,9 +73,10 @@ class SpecAreasAndMatching(TempCase):
         ]
         grouped = [[u.number for u in batch] for batch in model.batches(units, 3)]
         self.assertEqual(grouped, [[1, 3, 4], [2, 5], [6]])
-        selected, deferred = model.select_disjoint(units)
-        self.assertEqual([u.number for u in selected], [1, 3, 4, 5])
-        self.assertEqual([(u.number, b.number) for u, b in deferred], [(2, 1), (6, 5)])
+        self.assertTrue(model.overlaps("storage", "storage"))
+        self.assertFalse(model.overlaps("api", "api-v2"))
+        self.assertTrue(model.overlaps(model.NO_AREA_SPEC, model.NO_AREA_SPEC))
+        self.assertFalse(model.overlaps(model.NO_AREA_SPEC, "storage"))
 
 
 class ParsingAndUnattendedTest(TempCase):

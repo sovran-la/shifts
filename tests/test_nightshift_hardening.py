@@ -25,13 +25,19 @@ class PoisonRetries(NightshiftCase):
     def test_stuck_issue_swapped_to_nightshift_stuck_and_not_retried(self):
         self.github({1: issue()}, agents={"build-1": ["exit 9"]})
         report1 = self.nightshift()
+        # First transient JobError keeps the issue retryable instead of poisoning it.
+        self.assertEqual(self.labels(1), ["nightshift"])
+        self.assertIn("transient worker failure (1/2)", report1)
+
+        # Second consecutive transient failure swaps to nightshift-stuck.
+        report2 = self.nightshift()
         self.assertEqual(self.labels(1), ["nightshift-stuck"])
-        self.assertIn("nightshift-stuck", report1)
-        self.assertIn("re-add `nightshift` to retry", report1)
+        self.assertIn("nightshift-stuck", report2)
+        self.assertIn("re-add `nightshift` to retry", report2)
 
         (self.tmp / "agents.log").unlink()
-        report2 = self.nightshift()
-        self.assertIn("Nothing was queued.", report2)
+        report3 = self.nightshift()
+        self.assertIn("Nothing was queued.", report3)
         self.assertEqual(self.jobs(), [])
 
     def test_todo_state_caches_needs_decision_and_stuck_until_edited(self):
@@ -46,7 +52,7 @@ class PoisonRetries(NightshiftCase):
             {},
             agents={
                 "classify-storage-ambig": [{"outcome": "needs-decision", "reason": "Pick A or B?"}],
-                "build-api-stuck": ["exit 7"],
+                "build-api-stuck": [{"outcome": "failed", "reason": "Blocked by missing fixture."}],
             },
         )
         r1 = self.nightshift("--tracker", "todo")
@@ -75,18 +81,15 @@ class PoisonRetries(NightshiftCase):
 
 
 class OneUnitPerArea(NightshiftCase):
-    def test_select_disjoint_and_overlaps_rules(self):
-        units = [
-            Unit(1, "a1", area="api"),
-            Unit(2, "s1", area="storage"),
-            Unit(3, "s2", area="storage"),
-            Unit(4, "m1", area=NO_AREA_SPEC),
-            Unit(5, "m2", area=NO_AREA_SPEC),
-            Unit(6, "root", area="."),
-        ]
-        selected, deferred = nightshift_model.select_disjoint(units)
-        self.assertEqual([u.number for u in selected], [1, 2, 4])
-        self.assertEqual([(u.number, b.number) for u, b in deferred], [(3, 2), (5, 4), (6, 1)])
+    def test_overlaps_rules(self):
+        self.assertFalse(nightshift_model.overlaps("api", "storage"))
+        self.assertTrue(nightshift_model.overlaps("storage", "storage"))
+        self.assertTrue(nightshift_model.overlaps(NO_AREA_SPEC, NO_AREA_SPEC))
+        self.assertFalse(nightshift_model.overlaps(NO_AREA_SPEC, "storage"))
+        self.assertTrue(nightshift_model.overlaps(".", "api"))
+        self.assertTrue(nightshift_model.overlaps(".", NO_AREA_SPEC))
+        self.assertTrue(nightshift_model.overlaps("src/a", "src/a/b"))
+        self.assertFalse(nightshift_model.overlaps("src/a", "src/ab"))
 
     def test_one_unit_per_area_per_run_defers_same_area_and_extra_no_area_spec(self):
         self.write("my repo/docs/specs/SPEC.md", "# Project\n")
@@ -133,8 +136,10 @@ class CleanContextReview(NightshiftCase):
         self.assertIn("diff", review_job["facts"])
         self.assertIn("verifier output", review_job["facts"])
         self.assertNotIn("issue", review_job["facts"])
-        contract_text = (self.only_run() / "issue-1/review-contract.md").read_text()
-        self.assertIn("1. Safe.", contract_text)
+        self.assertEqual(review_job["facts"]["contract"], str(self.only_run() / "issue-1/issue.json"))
+        contract_text = (self.only_run() / "issue-1/issue.json").read_text()
+        self.assertIn("Please fix it.", contract_text)
+        self.assertNotIn("1. Safe.", contract_text)
         self.assertNotIn("Builder rationale secret.", contract_text)
 
     def test_review_blocking_resolved_in_single_bounded_fix_pass(self):

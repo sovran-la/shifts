@@ -122,9 +122,9 @@ class Runs(NightshiftCase):
         bad_json = [{"outcome": "fixable"}]
         self.github({n: issue() for n in range(1, 6)}, agents={
             "classify-1": ["exit 3"], "classify-2": [], "classify-3": bad_json, "build-4": ["exit 9"]})
-        report = self.nightshift()
+        report = self.nightshift("--limit", "5")
         stuck = self.section(report, "Stuck")
-        prefix = "no PR, labeled `nightshift-stuck` (re-add `nightshift` to retry)."
+        prefix = "no PR, still queued."
         for line in (
             f"#1 Fix it - {prefix} the classify worker exited 3",
             f"#2 Fix it - {prefix} the classify worker left no readable result",
@@ -133,7 +133,7 @@ class Runs(NightshiftCase):
         ):
             self.assertIn(line, stuck)
         self.assertIn("#5", self.section(report, "Ready to merge"))
-        self.assertEqual(self.labels(4), ["nightshift-stuck"])
+        self.assertEqual(self.labels(4), ["nightshift"])
 
     def test_an_issue_that_left_the_queue_after_it_was_read(self):
         self.github({1: issue(labels=["nightshift", "needs-decision"])})

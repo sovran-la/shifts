@@ -55,7 +55,7 @@ def _entry(unit: Unit) -> str:
     label = f"{unit.todo_path} ({unit.title})" if unit.is_todo else f"#{unit.number} {unit.title}"
     if unit.status == FAILED and unit.stuck_labeled:
         body = f"no PR, labeled `nightshift-stuck` (re-add `nightshift` to retry). {detail}"
-    elif unit.status == FAILED and unit.is_todo:
+    elif unit.status == FAILED and unit.stuck_cached:
         body = f"no PR, cached as stuck (edit {unit.todo_path} to retry). {detail}"
     else:
         body = _LINES[unit.status].format(unit=unit, detail=detail)

@@ -49,19 +49,26 @@ class NightshiftHardeningE2E(NightshiftE2ECase):
     def test_stuck_issue_swaps_to_nightshift_stuck_and_skips_run_two(self) -> None:
         self.github({1: issue("Broken build")}, agents={"build-1": ["exit 13"]})
 
+        # Run #1: first transient JobError keeps label retryable.
+        self.run_nightshift(repo=self.repo)
+        self.assertEqual(self.labels(1), ["nightshift"])
+        report1 = (self.state_dir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("transient worker failure (1/2)", self.section(report1, "Stuck"))
+
+        # Run #2: second transient JobError swaps to nightshift-stuck.
         self.run_nightshift(repo=self.repo)
         self.assertEqual(self.labels(1), ["nightshift-stuck"])
-        report1 = (self.state_dir / "report.md").read_text(encoding="utf-8")
-        self.assertIn("nightshift-stuck", self.section(report1, "Stuck"))
-        self.assertIn("re-add `nightshift` to retry", self.section(report1, "Stuck"))
+        report2 = (self.state_dir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("nightshift-stuck", self.section(report2, "Stuck"))
+        self.assertIn("re-add `nightshift` to retry", self.section(report2, "Stuck"))
 
-        # Run #2: stuck issue is not retried and zero workers are spawned.
+        # Run #3: stuck issue is not retried and zero workers are spawned.
         self.agents_log.unlink()
         self.run_nightshift(repo=self.repo)
         self.assertEqual(self.jobs(), [])
         self.assertEqual(self.labels(1), ["nightshift-stuck"])
-        report2 = (self.state_dir / "report.md").read_text(encoding="utf-8")
-        self.assertIn("Nothing was queued.", report2)
+        report3 = (self.state_dir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("Nothing was queued.", report3)
 
     def test_todo_state_cache_skips_unchanged_and_requeues_after_edit(self) -> None:
         self._add_specs_and_todos(
@@ -73,7 +80,7 @@ class NightshiftHardeningE2E(NightshiftE2ECase):
             {},
             agents={
                 "classify-storage-choice": [{"outcome": "needs-decision", "reason": question}],
-                "build-api-crash": ["exit 7"],
+                "build-api-crash": [{"outcome": "failed", "reason": "Blocked by missing fixture."}],
             },
         )
 
@@ -164,8 +171,10 @@ class NightshiftHardeningE2E(NightshiftE2ECase):
         )
         review_job = next(j for j in self.jobs() if j["job"] == "review-1")
         self.assertNotIn("issue", review_job["facts"])
+        self.assertTrue(review_job["facts"]["contract"].endswith("/issue-1/issue.json"))
         contract_text = Path(review_job["facts"]["contract"]).read_text(encoding="utf-8")
-        self.assertIn("1. Safe output.", contract_text)
+        self.assertIn("Please fix it cleanly.", contract_text)
+        self.assertNotIn("1. Safe output.", contract_text)
         self.assertNotIn("PRIVATE_RATIONALE", contract_text)
 
         # Sub-case B: fix-ci commit passes CI, but review-ci Blocking finding leaves PR draft.

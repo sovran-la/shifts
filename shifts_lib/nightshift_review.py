@@ -41,13 +41,30 @@ def select_seat(worktree: Path, base_sha: str, head_sha: str) -> str:
     return "reviewer"
 
 
-def _contract_text(unit: Unit, result: dict) -> str:
-    contract = (result.get("contract") or "").strip()
-    if contract:
-        return contract
+def _contract_source(folder: Path, unit: Unit) -> Path:
+    """Return the authoritative approved issue/todo JSON written before build ran."""
+    source = folder / ("todo.json" if unit.is_todo else "issue.json")
+    if source.is_file():
+        return source
+    fallback = folder / "contract-source.md"
     if unit.is_todo:
-        return f"The todo at `{unit.todo_path}`, as it was when nightshift started."
-    return f"Issue #{unit.number}: {unit.title}"
+        text = f"The todo at `{unit.todo_path}`, as it was when nightshift started.\n"
+    else:
+        text = f"Issue #{unit.number}: {unit.title}\n"
+    fallback.write_text(text, encoding="utf-8")
+    return fallback
+
+
+def _committed_plans(worktree: Path, base_sha: str, head_sha: str) -> list[str]:
+    try:
+        names = nightshift_git.git(worktree, "diff", "--name-only", "--diff-filter=AM", f"{base_sha}..{head_sha}")
+    except ShiftsError:
+        return []
+    return [
+        path.strip()
+        for path in names.splitlines()
+        if path.strip().startswith("docs/plans/") and path.strip().endswith(".md")
+    ]
 
 
 def _append_notes(result: dict, lines: list[str]) -> None:
@@ -66,16 +83,14 @@ def run_review(
     base_sha: str,
     head_sha: str,
     verifier_log: Path,
-    contract: str,
+    contract_path: Path,
     job_name: str = "review",
     findings_path: Path | None = None,
 ) -> tuple[str, dict]:
-    """Spawn a clean-context reviewer subprocess with only contract, diff, and verifier output."""
+    """Spawn a clean-context reviewer subprocess with approved contract, diff, and verifier output."""
     folder = context.folder(unit)
     seat = select_seat(unit.worktree, base_sha, head_sha)
-    contract_file = folder / f"{job_name}-contract.md"
     diff_file = folder / f"{job_name}.diff"
-    contract_file.write_text(contract.strip() + "\n", encoding="utf-8")
     diff_text = nightshift_git.git(unit.worktree, "diff", f"{base_sha}..{head_sha}")
     diff_file.write_text(diff_text + ("\n" if diff_text else ""), encoding="utf-8")
 
@@ -83,11 +98,14 @@ def run_review(
         "seat": seat,
         "base": base_sha,
         "head": head_sha,
-        "contract": str(contract_file),
+        "contract": str(contract_path),
         "diff": str(diff_file),
         "verifier": f"`{context.verifier}`",
         "verifier output": str(verifier_log),
     }
+    plans = _committed_plans(unit.worktree, context.base_sha, head_sha)
+    if plans:
+        facts["plan"] = ", ".join(plans)
     if findings_path is not None:
         facts["previous findings"] = str(findings_path)
 
@@ -106,7 +124,7 @@ def review_and_fix(
 ) -> list[str]:
     """Run clean-context review; on Blocking findings, run one bounded fix pass and re-verify."""
     folder = context.folder(unit)
-    contract = _contract_text(unit, result)
+    contract_path = _contract_source(folder, unit)
     head_sha = nightshift_git.head(unit.worktree)
 
     try:
@@ -116,7 +134,7 @@ def review_and_fix(
             base_sha=context.base_sha,
             head_sha=head_sha,
             verifier_log=verifier_log,
-            contract=contract,
+            contract_path=contract_path,
             job_name="review",
         )
     except JobError as error:
@@ -163,7 +181,7 @@ def review_and_fix(
             base_sha=context.base_sha,
             head_sha=new_head,
             verifier_log=fix_log,
-            contract=contract,
+            contract_path=contract_path,
             job_name="review-fix",
             findings_path=findings_file,
         )
@@ -194,7 +212,7 @@ def review_ci_fix(
     verifier_log: Path,
 ) -> list[str]:
     """Review the CI-fix commit range `pre_fix_sha..unit.pushed` before marking ready."""
-    contract = _contract_text(unit, result)
+    contract_path = _contract_source(context.folder(unit), unit)
     try:
         seat, review = run_review(
             context,
@@ -202,7 +220,7 @@ def review_ci_fix(
             base_sha=pre_fix_sha,
             head_sha=unit.pushed,
             verifier_log=verifier_log,
-            contract=contract,
+            contract_path=contract_path,
             job_name="review-ci",
         )
     except JobError as error:

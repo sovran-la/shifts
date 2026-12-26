@@ -7,30 +7,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shifts_lib import (
-    ShiftsError,
-    nightshift_agent,
-    nightshift_ci,
-    nightshift_git,
-    nightshift_pr,
-    nightshift_review,
-    nightshift_todo,
-    nightshift_trust,
-    proc,
+    ShiftsError, nightshift_agent, nightshift_ci, nightshift_git,
+    nightshift_pr, nightshift_review, nightshift_todo, nightshift_trust, proc,
 )
 from shifts_lib.nightshift_agent import Job, JobError
 from shifts_lib.nightshift_gh import STUCK_LABEL, GitHub
 from shifts_lib.nightshift_model import (
-    DECISION,
-    DRAFT,
-    FAILED,
-    NO_AREA_SPEC,
-    READY,
-    SKIPPED,
-    Settings,
-    Unit,
-    normalize_area,
+    DECISION, DRAFT, FAILED, NO_AREA_SPEC, READY, SKIPPED, Settings, Unit, normalize_area,
 )
-from shifts_lib.nightshift_state import TodoState
+from shifts_lib.nightshift_state import TRANSIENT_STUCK_AFTER, TodoState, TransientState
 from shifts_lib.nightshift_verify import run_verifier
 
 
@@ -51,29 +36,55 @@ class Context:
     tracker: str = "issues"
     units: list[Unit] = field(default_factory=list)
     todo_state: TodoState | None = None
+    transient_state: TransientState | None = None
+    open_pr_areas: tuple[tuple[str, str], ...] = ()
 
     def folder(self, unit: Unit) -> Path:
-        if unit.is_todo:
-            return self.run_dir / f"todo-{unit.todo_slug}"
-        return self.run_dir / f"issue-{unit.number}"
+        return self.run_dir / (f"todo-{unit.todo_slug}" if unit.is_todo else f"issue-{unit.number}")
 
 
-def guarded(step, context: Context, unit: Unit) -> None:
+def guarded(step, context: Context, unit: Unit, *, defer_transient: bool = False) -> None:
     """Run one step. Whatever goes wrong ends this unit and no other."""
     try:
         step(context, unit)
     except proc.Stopped as error:
         unit.finish(DRAFT if unit.pr_url else FAILED, str(error))
+    except JobError as error:
+        unit.transient_error = True
+        unit.finish(DRAFT if unit.pr_url else FAILED, str(error))
+        if not defer_transient and not unit.pr_url:
+            record_transient_failure(context, unit)
     except Exception as error:  # noqa: BLE001 - the report is where it surfaces
         reason = str(error) if isinstance(error, ShiftsError) else f"internal error: {error!r}"
         unit.finish(DRAFT if unit.pr_url else FAILED, reason)
         _record_stuck(context, unit)
 
 
+def _clear_transient(context: Context, unit: Unit) -> None:
+    if context.transient_state is not None:
+        context.transient_state.clear(unit.transient_key[0])
+
+
+def record_transient_failure(context: Context, unit: Unit) -> None:
+    """Keep a unit retryable on its first transient JobError; mark stuck on repeat."""
+    if context.transient_state is None:
+        return
+    key, fingerprint = unit.transient_key
+    count = context.transient_state.record(key, fingerprint, unit.detail, context.run_id)
+    if count >= TRANSIENT_STUCK_AFTER:
+        _record_stuck(context, unit)
+    else:
+        unit.notes.append(
+            f"transient worker failure ({count}/{TRANSIENT_STUCK_AFTER}); left queued to retry next run"
+        )
+
+
 def _record_stuck(context: Context, unit: Unit) -> None:
+    _clear_transient(context, unit)
     if unit.is_todo:
         if context.todo_state is not None and unit.todo_sha256:
             context.todo_state.record(unit.todo_path, unit.todo_sha256, "stuck", unit.detail, context.run_id)
+            unit.stuck_cached = True
         return
     if unit.pr_url:
         return
@@ -85,6 +96,7 @@ def _record_stuck(context: Context, unit: Unit) -> None:
 
 
 def _record_todo_decision(context: Context, unit: Unit, reason: str) -> None:
+    _clear_transient(context, unit)
     unit.finish(DECISION, reason)
     if context.todo_state is not None and unit.todo_sha256:
         context.todo_state.record(unit.todo_path, unit.todo_sha256, "needs-decision", reason, context.run_id)
@@ -146,6 +158,7 @@ def _classify_todo(context: Context, unit: Unit, folder: Path) -> None:
 
 
 def _hand_back(context: Context, unit: Unit, question: str) -> None:
+    _clear_transient(context, unit)
     try:
         context.github.hand_back(unit.number, question, context.folder(unit) / "question.md")
     except ShiftsError as error:
@@ -169,9 +182,11 @@ def build(context: Context, unit: Unit) -> None:
     unit.worktree = path
 
     facts = _build_facts(context, unit, folder)
+    transient_build_error: JobError | None = None
     try:
         result = nightshift_agent.run(context.settings, Job("build", path, folder, facts))
     except JobError as error:
+        transient_build_error = error
         result = {"outcome": "failed", "reason": str(error)}
     if result["outcome"] == "needs-decision":
         if unit.is_todo:
@@ -186,6 +201,8 @@ def build(context: Context, unit: Unit) -> None:
     if problem:
         raise ShiftsError(problem)
     if nightshift_git.head(path) == context.base_sha:
+        if transient_build_error is not None:
+            raise transient_build_error
         raise ShiftsError(result.get("reason") or "the worker reported success but committed nothing")
 
     blockers = [result["reason"]] if result["outcome"] == "failed" else []
@@ -209,30 +226,20 @@ def build(context: Context, unit: Unit) -> None:
             cleanup, covered, todo_deleted = nightshift_todo.check_todo_cleanup(unit)
             blockers += cleanup
     nightshift_pr.conclude(context, unit, result, blockers, covered, todo_deleted)
+    _clear_transient(context, unit)
     if unit.is_todo and context.todo_state is not None:
         if unit.status == READY:
             context.todo_state.clear(unit.todo_path)
         elif unit.status in (DRAFT, FAILED) and unit.todo_sha256:
             context.todo_state.record(unit.todo_path, unit.todo_sha256, "stuck", unit.detail, context.run_id)
+            unit.stuck_cached = True
 
 
 def _build_facts(context: Context, unit: Unit, folder: Path) -> dict[str, str]:
+    common = {"branch": unit.branch, "base": context.base_sha, "verifier": f"`{context.verifier}`"}
     if not unit.is_todo:
-        return {
-            "issue": str(folder / "issue.json"),
-            "branch": unit.branch,
-            "base": context.base_sha,
-            "verifier": f"`{context.verifier}`",
-        }
-    facts = {
-        "tracker": "todo",
-        "todo": str(folder / "todo.json"),
-        "todo path": unit.todo_path,
-        "area": unit.area,
-        "branch": unit.branch,
-        "base": context.base_sha,
-        "verifier": f"`{context.verifier}`",
-    }
+        return {"issue": str(folder / "issue.json"), **common}
+    facts = {"tracker": "todo", "todo": str(folder / "todo.json"), "todo path": unit.todo_path, "area": unit.area, **common}
     if unit.spec_path:
         facts["spec"] = unit.spec_path
     return facts

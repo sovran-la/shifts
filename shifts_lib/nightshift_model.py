@@ -58,6 +58,8 @@ class Unit:
     decision_reason: str = ""
     todo_sha256: str = ""
     stuck_labeled: bool = False
+    stuck_cached: bool = False
+    transient_error: bool = False
 
     @property
     def is_todo(self) -> bool:
@@ -66,6 +68,10 @@ class Unit:
     @property
     def display_id(self) -> str:
         return self.todo_path if self.is_todo else f"#{self.number}"
+
+    @property
+    def transient_key(self) -> tuple[str, str]:
+        return (f"todo:{self.todo_path}", self.todo_sha256) if self.is_todo else (f"issue:{self.number}", "")
 
     def finish(self, status: str, detail: str) -> None:
         self.status, self.detail = status, detail
@@ -105,22 +111,6 @@ def overlaps(one: str, other: str) -> bool:
     if one == NO_AREA_SPEC or other == NO_AREA_SPEC:
         return one == other
     return f"{one}/".startswith(f"{other}/") or f"{other}/".startswith(f"{one}/")
-
-
-def select_disjoint(units: list[Unit]) -> tuple[list[Unit], list[tuple[Unit, Unit]]]:
-    """Select at most one unit per area for a single run.
-
-    Returns `(selected, deferred)` where each deferred item is `(unit, blocker)`.
-    """
-    selected: list[Unit] = []
-    deferred: list[tuple[Unit, Unit]] = []
-    for unit in units:
-        blocker = next((chosen for chosen in selected if overlaps(unit.area, chosen.area)), None)
-        if blocker is not None:
-            deferred.append((unit, blocker))
-        else:
-            selected.append(unit)
-    return selected, deferred
 
 
 def batches(units: list[Unit], limit: int) -> list[list[Unit]]:

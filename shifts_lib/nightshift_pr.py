@@ -3,13 +3,35 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from shifts_lib import ShiftsError, nightshift_git
 from shifts_lib.nightshift_gh import PR_LABEL
-from shifts_lib.nightshift_model import DRAFT, QUEUED, READY, SKIPPED, Unit
+from shifts_lib.nightshift_model import DRAFT, QUEUED, READY, SKIPPED, Unit, normalize_area
 
 _COVERS_LINE = re.compile(r'^\s*-\s*Covers:\s*"(.+)"\s*$', re.MULTILINE)
+_AREA_LINE = re.compile(r"^\s*(?:-\s*)?Area:\s*`?([^`\r\n]+?)`?\s*$", re.MULTILINE | re.IGNORECASE)
+
+
+def extract_open_pr_areas(
+    prs: list[dict],
+    root: Path,
+    spec_areas: Iterable[str] = (),
+) -> list[tuple[str, str]]:
+    """Extract `(normalized_area, pr_owner)` pairs from open `nightshift/*` PR bodies."""
+    busy: list[tuple[str, str]] = []
+    for pr in prs:
+        head = pr.get("headRefName") or ""
+        if not head.startswith("nightshift/"):
+            continue
+        match = _AREA_LINE.search(pr.get("body") or "")
+        if not match:
+            continue
+        area = normalize_area(match.group(1), root, spec_areas)
+        ref = pr.get("url") or f"PR #{pr.get('number', '?')}"
+        busy.append((area, f"open PR {ref}"))
+    return busy
 
 
 def extract_covered_statements(prs: list[dict]) -> dict[str, str]:
@@ -99,6 +121,8 @@ def write_body(
         sections = [f"{verb} {unit.todo_path}"]
     else:
         sections = [f"Closes #{unit.number}"]
+    if unit.area:
+        sections.append(f"Area: {unit.area}")
     if result.get("summary"):
         sections.append(result["summary"].strip())
     if covered:

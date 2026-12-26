@@ -14,11 +14,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from shifts_lib import ShiftsError, nightshift_ci, nightshift_git, nightshift_report, nightshift_todo, proc
+from shifts_lib import ShiftsError, nightshift_ci, nightshift_git, nightshift_pr, nightshift_report, nightshift_todo, proc
 from shifts_lib.nightshift_gh import LIST_LIMIT, GitHub
 from shifts_lib.nightshift_model import DEFERRED, QUEUED, SKIPPED, Settings, Unit, batches, overlaps
-from shifts_lib.nightshift_state import TodoState
-from shifts_lib.nightshift_unit import Context, build, classify, guarded
+from shifts_lib.nightshift_state import TodoState, TransientState
+from shifts_lib.nightshift_unit import Context, build, classify, guarded, record_transient_failure
 from shifts_lib.nightshift_verify import read_verifier, run_verifier
 
 SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
@@ -109,6 +109,8 @@ class Run:
         context, prs, issues = self._preflight()
         self._read_queue(context, prs, issues)
         chosen = self._classify(context)
+        if self.problem:
+            return
         for batch in batches(chosen, self.settings.limit):
             self._parallel(build, context, batch)
 
@@ -142,21 +144,16 @@ class Run:
             if pr["headRefName"].startswith("nightshift/"):
                 state = "draft" if pr["isDraft"] else "ready"
                 self.notes.append(f"Still open from an earlier run ({state}): {pr['url']} {pr['title']}")
+        open_pr_areas = tuple(nightshift_pr.extract_open_pr_areas(prs, self.base_tree, spec_areas))
+        if open_pr_areas:
+            busy_names = ", ".join(sorted({area for area, _ in open_pr_areas}))
+            self.notes.append(f"Busy areas from open Nightshift PRs: {busy_names}")
         todo_state = TodoState.load(self.settings.state_dir) if tracker == "todo" else None
+        transient_state = TransientState.load(self.settings.state_dir)
         context = Context(
-            self.settings,
-            github,
-            self.run_dir,
-            self.run_id,
-            base,
-            base_sha,
-            self.base_tree,
-            verifier,
-            expect_ci,
-            tuple(spec_areas),
-            tracker,
-            self.units,
-            todo_state,
+            self.settings, github, self.run_dir, self.run_id, base, base_sha,
+            self.base_tree, verifier, expect_ci, tuple(spec_areas), tracker,
+            self.units, todo_state, transient_state, open_pr_areas,
         )
         return context, prs, issues
 
@@ -202,26 +199,40 @@ class Run:
     def _classify(self, context: Context) -> list[Unit]:
         """Classify oldest first, selecting at most one unit per area up to `max`."""
         waiting = [unit for unit in self.units if unit.status == QUEUED]
+        busy: list[tuple[str, str]] = list(context.open_pr_areas)
         selected: list[Unit] = []
         while waiting and len(selected) < self.settings.max:
             size = min(self.settings.limit, self.settings.max - len(selected))
             wave, waiting = waiting[:size], waiting[size:]
-            self._parallel(classify, context, wave)
+            self._parallel(classify, context, wave, defer_transient=True)
+            if wave and all(unit.transient_error for unit in wave):
+                self.problem = (
+                    f"all {len(wave)} classify worker(s) failed with runtime errors "
+                    f"(possible outage); aborting run: {wave[0].detail}"
+                )
+                return []
             for unit in wave:
+                if unit.transient_error:
+                    record_transient_failure(context, unit)
+                    continue
                 if unit.status != QUEUED:
                     continue
-                blocker = next((chosen for chosen in selected if overlaps(unit.area, chosen.area)), None)
+                blocker = next((owner for area, owner in busy if overlaps(unit.area, area)), None)
                 if blocker is not None:
-                    unit.finish(DEFERRED, f"area `{unit.area}` already taken by {blocker.display_id}")
+                    unit.finish(DEFERRED, f"area `{unit.area}` already taken by {blocker}")
                 else:
+                    busy.append((unit.area, unit.display_id))
                     selected.append(unit)
         return selected
 
-    def _parallel(self, step, context: Context, units: list[Unit]) -> None:
+    def _parallel(self, step, context: Context, units: list[Unit], *, defer_transient: bool = False) -> None:
         """Run `step` on every unit at once and wait for all of them."""
         with ThreadPoolExecutor(max_workers=self.settings.limit) as pool:
             try:
-                for future in [pool.submit(guarded, step, context, unit) for unit in units]:
+                futures = [
+                    pool.submit(guarded, step, context, unit, defer_transient=defer_transient) for unit in units
+                ]
+                for future in futures:
                     future.result()
             except BaseException:
                 # Leaving the pool waits for its threads, so end what they wait on.
