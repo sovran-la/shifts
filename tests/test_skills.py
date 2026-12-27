@@ -106,7 +106,14 @@ class Canonical(TempCase):
 
     def test_init_cuts_adoption_branch_lists_specs_and_supports_pr(self):
         init = self.fetch("skill", "init")
-        for token in ("dayshift/adopt-shifts", "specs: [SPEC,", "--pr", "Adopt shifts", "Co-Authored-By"):
+        for token in (
+            "dayshift/adopt-shifts",
+            "specs: [SPEC,",
+            "--pr",
+            "Adopt shifts",
+            "Co-Authored-By",
+            "fresh git worktrees",
+        ):
             self.assertIn(token, init)
         for skill in ("build", "nightshift"):
             self.assertIn("Co-Authored-By", self.fetch("skill", skill))

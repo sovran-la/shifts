@@ -20,7 +20,10 @@ Work out the exact command for each of format (check-only), lint, typecheck,
 build, and test. Prefer what CI runs. Leave out any check the repo does not
 have, and join what exists into **one single-line shell command** with `&&`
 (cheapest first, no `;`, no pipe hiding failures). Every agent and `nightshift`
-runs this line verbatim from the repo root.
+runs this line verbatim from the repo root — including in fresh git worktrees
+that lack gitignored dependency directories (such as `node_modules` or `.venv`),
+so prefix a guarded bootstrap when CI needs one (for example,
+`(test -d node_modules || npm ci) && npm run typecheck && npm test`).
 
 Run each check once and then the joined command to record the real baseline. Do
 not install tools or fix failures.
