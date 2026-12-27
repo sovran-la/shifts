@@ -123,10 +123,12 @@ class OpenPRDedup(TempCase):
         # An open PR that only added the todo file does NOT cover fixing it.
         added = {"url": "u0", "title": "Add todo", "headRefName": "feat", "body": "",
                  "files": [{"path": rel, "additions": 10, "deletions": 0}]}
-        # Prefix collision must NOT match.
+        # Prefix collision and incidental prose mentions must NOT match.
         other = {"url": "u1", "title": "Nightshift: Fix", "headRefName": "nightshift/x",
                  "body": "Resolves docs/todo/storage-ttl-2.md", "files": []}
-        self.assertIsNone(todo.find_covering_pr([added, other], rel))
+        prose = {"url": "u1b", "title": "Nightshift: Untested", "headRefName": "nightshift/y",
+                 "body": f"Resolves docs/todo/storage-untested.md\n\nLeft `{rel}` untouched.", "files": []}
+        self.assertIsNone(todo.find_covering_pr([added, other, prose], rel))
 
         for name, pr in (
             ("gh files deleted (0 adds, >0 dels)", {"url": "u2", "title": "Fix", "headRefName": "fix", "body": "",
@@ -137,11 +139,11 @@ class OpenPRDedup(TempCase):
              "files": [{"path": rel, "changeType": "DELETED"}]}),
             ("explicit Resolves in body", {"url": "u5", "title": "Fix", "headRefName": "fix",
              "body": f"Resolves {rel}\n", "files": []}),
-            ("Nightshift PR targeting todo", {"url": "u6", "title": "Nightshift: Fix TTL", "headRefName": "b",
-             "body": f"Handled `{rel}`.", "files": []}),
+            ("Nightshift PR naming todo in title", {"url": "u6", "title": f"Nightshift: {rel}", "headRefName": "b",
+             "body": "", "files": []}),
         ):
             with self.subTest(name):
-                self.assertEqual(todo.find_covering_pr([added, other, pr], rel), pr)
+                self.assertEqual(todo.find_covering_pr([added, other, prose, pr], rel), pr)
 
     def test_load_queue_skips_covered_untested_items_and_files(self):
         self.write("docs/specs/api.md", "# API\n")

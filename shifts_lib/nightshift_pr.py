@@ -79,7 +79,7 @@ def find_covering_pr(prs: list[dict], rel_path: str, *, allow_partial: bool = Fa
         if explicit.search(body):
             return pr
         if not allow_partial and (
-            (title.startswith("Nightshift:") or head.startswith("nightshift/")) and token.search(f"{title}\n{body}")
+            (title.startswith("Nightshift:") or head.startswith("nightshift/")) and token.search(title)
         ):
             return pr
     return None

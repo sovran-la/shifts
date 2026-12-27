@@ -130,6 +130,35 @@ class NightshiftPolishE2E(NightshiftE2ECase):
         self.run_nightshift("--tracker", "todo", repo=self.repo)
         self.assertEqual(self.jobs(), [])
 
+    def test_prose_mention_of_sibling_todo_in_pr_body_does_not_mark_it_covered(self) -> None:
+        self._add_specs_and_todos(
+            ["limiter"],
+            {
+                "limiter-untested.md": '# Untested: Limiter\n\n- "Enforces quota."\n',
+                "limiter-zero-window.md": _bug_todo("Zero-tick window", intended="Undecided"),
+            },
+        )
+        open_pr = {
+            "number": 7,
+            "url": "https://github.com/example/repo/pull/7",
+            "title": "Nightshift: Untested: Limiter",
+            "headRefName": "nightshift/20261226-limiter-untested",
+            "body": (
+                "Resolves docs/todo/limiter-untested.md\n\n"
+                "Area: limiter\n\n"
+                "The undecided behavior (docs/todo/limiter-zero-window.md) is left untouched.\n"
+            ),
+            "isDraft": False,
+            "closingIssuesReferences": [],
+            "files": [],
+        }
+        self.github({}, prs=[open_pr])
+        self.run_nightshift("--tracker", "todo", repo=self.repo)
+        report = (self.state_dir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("docs/todo/limiter-untested.md (Untested: Limiter) - skipped: an open PR already covers it", report)
+        decisions = self.section(report, "Needs your decision")
+        self.assertIn("docs/todo/limiter-zero-window.md (Zero-tick window)", decisions)
+
 
 if __name__ == "__main__":
     unittest.main()
