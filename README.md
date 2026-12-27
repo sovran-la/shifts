@@ -40,10 +40,11 @@ cd shifts
 ```
 
 This installs the portable skills into `~/.agents/skills/` and links
-`shifts-fetch` and `nightshift` into `~/.local/bin/`, which has to be on your
-`PATH`. Keep the clone: the links point into it, and `git pull` updates the prompts.
-Run it again after an update. It refuses to replace a skill you edited or a link it
-does not recognise unless you add `--force`, and it finishes or changes nothing.
+`shifts-fetch`, `dayshift`, and `nightshift` into `~/.local/bin/`, which has to be
+on your `PATH`. Keep the clone: the links point into it, and `git pull` updates the
+prompts. Run it again after an update. It refuses to replace a skill you edited or a
+link it does not recognise unless you add `--force`, and it finishes or changes
+nothing.
 
 The global install covers any agent that reads `~/.agents/skills/`. To commit the
 skills to one repo instead, run `./install.sh --repo /path/to/repo`. Whoever uses
@@ -53,7 +54,7 @@ them still needs `shifts-fetch` on `PATH`.
 
 | Runtime | Dayshift | Nightshift workers |
 |---|---|---|
-| Claude Code | Supported: plugin install and prompt loading tested live | Supported: tested live with real workers against a stand-in for GitHub, not yet on a real queue |
+| Claude Code | Supported: tested live across 4 real repos (`init --pr`, `plan`, `build`, `review`, `reviewer-deep`) | Supported: tested live against real GitHub Issues, `docs/todo/`, and GitHub Actions CI (including path-filtered workflows and linked worktrees) |
 | Codex CLI | Experimental: portable skills, not run | Experimental: `--runtime codex`, flags not run against a real install |
 | Antigravity, Cursor, others that read `.agents/skills/` | Experimental: portable skills, not run | Not available |
 
@@ -69,6 +70,8 @@ nightshift --dry-run                      # show the plan; changes nothing
 nightshift --limit 3 --max 5              # default: --tracker auto
 nightshift --tracker todo --limit 2       # work only docs/todo/*.md
 nightshift --tracker issues --limit 3     # work only GitHub issues labeled nightshift
+nightshift --isolated --tracker issues    # strip user MCPs, auto-memory, and ~/.claude/CLAUDE.md
+dayshift --isolated                       # launch isolated Claude Code with dayshift loaded
 ```
 
 If you installed only the plugin, use `/nightshift:nightshift` instead. A run can
@@ -108,6 +111,12 @@ the report. Agents decide whether an item is settled, build it, and review it.
   `reviewer-deep` on high-risk diffs) — and also reviews any `fix-ci` commit before
   marking a PR ready. Anything with unresolved Blocking findings, failed checks, or
   missing cleanup stays a draft that says why.
+- **Opt-in clean-room isolation (`--isolated` or `SHIFTS_ISOLATED=1`):** by default,
+  both `dayshift` and `nightshift` inherit your normal Claude Code environment
+  (configured MCPs, memory, and user `CLAUDE.md`). Pass `--isolated` (or set
+  `SHIFTS_ISOLATED=1`) to strip user MCPs, auto-memory, user `CLAUDE.md`, and default
+  tool attribution while keeping OAuth auth and the repo's `CLAUDE.md`/`AGENTS.md` —
+  useful for E2E tests and unattended runs on public repos.
 - **Files & lock:** live in `<your-checkout>.nightshift/`, next to your checkout:
   `run.lock` (JSON with `pid` and `hostname`), `todo_state.json`, `report.md`,
   earlier reports, and run logs. Stale locks from a dead local PID are reclaimed
